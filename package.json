@@ -12,6 +12,7 @@
     "node": ">=22.13"
   },
   "dependencies": {
+    "@vercel/blob": "^2.9.0",
     "pg": "^8.16.3"
   }
 }

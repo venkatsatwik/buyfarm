@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  const products = [
+  let products = [
     {id:1,name:"Cocoa",category:"Grains",price:190,unit:"100 g",color:"#6c3d29",image:"https://images.unsplash.com/photo-1575377744071-61a7f1a9c4a3?auto=format&fit=crop&w=600&q=85"},
     {id:2,name:"Brown Rice",category:"Grains",price:130,unit:"1 kg",color:"#9f8357",image:"https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=600&q=85"},
     {id:3,name:"Red Apples",category:"Fruits",price:90,unit:"1 kg",color:"#c84d43",image:"https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=600&q=85"},
@@ -23,6 +23,7 @@
     {id:19,name:"Spinach",category:"Vegetables",price:24,unit:"1 kg",color:"#4a7d4e",image:"https://images.unsplash.com/photo-1576045057995-568f588f82fb?auto=format&fit=crop&w=600&q=85"},
     {id:20,name:"Cucumbers",category:"Vegetables",price:32,unit:"1 kg",color:"#78a66c",image:"https://images.unsplash.com/photo-1604977042946-1eecc30f269e?auto=format&fit=crop&w=600&q=85"}
   ];
+  const starterProducts=products;
 
   const keys={cart:"buyfarm_cart",delivery:"buyfarm_delivery"};
   const returnPages=new Set(["index.html","products.html","productsfruits.html","productsgrains.html","productsvegetables.html","buyonline.html","payment.html","orders.html","account.html","wishlist.html","admin.html"]);
@@ -32,6 +33,7 @@
   const cart=()=>{const saved=read(keys.cart,[]);if(!Array.isArray(saved))return [];return saved.map(item=>{const product=products.find(entry=>entry.id===Number(item.id)),quantity=Number(item.quantity);return product&&Number.isInteger(quantity)&&quantity>0?{...product,quantity}:null;}).filter(Boolean);};
   const saveCart=value=>write(keys.cart,value);
   const money=value=>`₹${Number(value).toLocaleString("en-IN")}`;
+  const escapeHtml=value=>String(value??"").replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[char]));
   const api=async(path,options={})=>{
     const requestedUrl=new URL(path,location.origin),functionUrl=new URL("/api/handler",location.origin);
     functionUrl.searchParams.set("__path",requestedUrl.pathname);
@@ -81,13 +83,50 @@
     element.textContent=message;element.classList.add("show");
     clearTimeout(toastTimer);toastTimer=setTimeout(()=>element.classList.remove("show"),2400);
   };
+  const showAccountStatus=(message,actionText,actionHref)=>{
+    const target=document.querySelector("[data-account-status]");
+    if(!target){toast(message);return;}
+    target.hidden=false;target.replaceChildren(document.createTextNode(message));
+    if(actionText&&actionHref){const action=document.createElement("a");action.className="account-status-link";action.href=actionHref;action.textContent=actionText;target.append(document.createTextNode(" "),action);}
+  };
+  api("/api/auth/providers").then(({google})=>{
+    if(!google)return;
+    document.querySelectorAll("[data-google-auth]").forEach(link=>{
+      const requested=sessionStorage.getItem("buyfarm_return")||"account.html";
+      const endpoint=new URL("/api/handler",location.origin);
+      endpoint.searchParams.set("__path","/api/auth/google/start");
+      endpoint.searchParams.set("return",requested);
+      link.href=endpoint.toString();link.hidden=false;
+    });
+  }).catch(()=>{});
+  const authParams=new URLSearchParams(location.search),oauthResult=authParams.get("oauth");
+  if(oauthResult){
+    if(oauthResult==="success")sessionStorage.removeItem("buyfarm_return");
+    if(oauthResult==="failed")toast("Google sign-in did not complete. Try again or use your password.");
+    if(oauthResult==="unconfigured")toast("Google sign-in has not been configured yet.");
+    if(oauthResult==="unregistered"&&document.getElementById("registerForm")){
+      const registerForm=document.getElementById("registerForm"),email=authParams.get("email")||"",name=authParams.get("name")||"",returnPage=authParams.get("return");
+      if(registerForm.elements.email)registerForm.elements.email.value=email;
+      if(registerForm.elements.name&&name)registerForm.elements.name.value=name.slice(0,80);
+      if(returnPages.has(returnPage))sessionStorage.setItem("buyfarm_return",returnPage);
+      showAccountStatus("That Google email isn’t linked to a BuyFarm account yet. Create your account below with this email, then you can use Google sign-in next time.");
+      registerForm.elements.name?.focus({preventScroll:true});
+    }
+    const cleanUrl=new URL(location.href);["oauth","email","name","return"].forEach(key=>cleanUrl.searchParams.delete(key));history.replaceState({},"",cleanUrl);
+  }
+  if(document.getElementById("registerForm")&&!oauthResult){
+    const registerForm=document.getElementById("registerForm"),params=new URLSearchParams(location.search),email=params.get("email"),returnPage=params.get("return");
+    if(email&&registerForm.elements.email)registerForm.elements.email.value=email;
+    if(returnPages.has(returnPage))sessionStorage.setItem("buyfarm_return",returnPage);
+    if(email||returnPage){const cleanUrl=new URL(location.href);cleanUrl.searchParams.delete("email");cleanUrl.searchParams.delete("return");history.replaceState({},"",cleanUrl);}
+  }
 
   // Product filtering and search share one state so either control can be used
   // without unexpectedly clearing the other.
   let activeCategory="All";
   const filterProducts=()=>{
     const query=(document.getElementById("searchInput")?.value||"").trim().toLowerCase();
-    const filtered=products.filter(product=>(activeCategory==="All"||product.category===activeCategory)&&`${product.name} ${product.category}`.toLowerCase().includes(query));
+    const filtered=products.filter(product=>product.active!==false&&(activeCategory==="All"||product.category===activeCategory)&&`${product.name} ${product.category}`.toLowerCase().includes(query));
     renderProducts("shopProducts",filtered);
     const empty=document.getElementById("noProducts");
     if(empty)empty.hidden=filtered.length>0;
@@ -112,20 +151,40 @@
     const target=document.getElementById(targetId);
     if(!target)return;
     target.innerHTML=items.map(product=>`
-      <article class="product-card" data-category="${product.category}">
-        <div class="product-visual"><img class="product-image" src="${product.image}" alt="${product.name}" loading="lazy" onerror="this.onerror=null;this.src='${productFallback(product)}'"><button type="button" class="wishlist-button" data-wishlist="${product.id}" aria-label="${wishlistIds.has(product.id)?`Remove ${product.name} from your wishlist`:`Save ${product.name} to your wishlist`}" aria-pressed="${wishlistIds.has(product.id)}">${wishlistIds.has(product.id)?"♥":"♡"}</button></div>
+      <article class="product-card" data-category="${escapeHtml(product.category)}">
+        <div class="product-visual"><img class="product-image" src="${escapeHtml(product.image||productFallback(product))}" data-fallback="${escapeHtml(productFallback(product))}" alt="${escapeHtml(product.name)}" loading="lazy">${product.featured?'<span class="product-trending">Trending</span>':""}<button type="button" class="wishlist-button" data-wishlist="${Number(product.id)}" aria-label="${wishlistIds.has(product.id)?`Remove ${escapeHtml(product.name)} from your wishlist`:`Save ${escapeHtml(product.name)} to your wishlist`}" aria-pressed="${wishlistIds.has(product.id)}">${wishlistIds.has(product.id)?"♥":"♡"}</button></div>
         <div class="product-info">
-          <span class="product-category">${product.category} · ${product.unit}</span>
-          <h3>${product.name}</h3>
+          <span class="product-category">${escapeHtml(product.category)} · ${escapeHtml(product.unit)}</span>
+          <h3>${escapeHtml(product.name)}</h3>
           <div class="product-row"><strong class="price">${money(product.price)}</strong>
-            <button type="button" class="add-button" data-add="${product.id}" aria-label="Add ${product.name} to cart">+</button>
+            <button type="button" class="add-button" data-add="${Number(product.id)}" aria-label="Add ${escapeHtml(product.name)} to cart">+</button>
           </div>
+          <div class="product-feedback"><span class="product-rating" aria-label="${product.reviewCount?`${Number(product.rating).toFixed(1)} out of 5 stars`:"No ratings yet"}"><span aria-hidden="true">${product.reviewCount?"★".repeat(Math.round(product.rating))+"☆".repeat(5-Math.round(product.rating)):"☆☆☆☆☆"}</span> ${product.reviewCount?`${Number(product.rating).toFixed(1)} · ${Number(product.reviewCount)} reviews`:"New · be the first to rate"}</span><details class="product-review-details"><summary>Rate this product</summary><form class="product-review-form" data-product-review="${Number(product.id)}"><label>Your rating<select name="rating" required><option value="">Choose stars</option><option value="5">★★★★★ · Loved it</option><option value="4">★★★★ · Great</option><option value="3">★★★ · Good</option><option value="2">★★ · Fair</option><option value="1">★ · Needs improvement</option></select></label><label>Your review <span>(optional)</span><textarea name="comment" maxlength="1000" rows="3" placeholder="What should other shoppers know?"></textarea></label><button class="button secondary" type="submit">Send review</button></form></details></div>
         </div>
       </article>`).join("");
+    target.querySelectorAll(".product-image").forEach(image=>image.addEventListener("error",()=>{image.src=image.dataset.fallback;image.removeAttribute("data-fallback");},{once:true}));
+  };
+  const refreshProductListings=()=>{
+    const available=products.filter(product=>product.active!==false);
+    const featured=[...available].sort((a,b)=>Number(Boolean(b.featured))-Number(Boolean(a.featured)));
+    renderProducts("featuredProducts",featured.slice(0,4));
+    if(document.getElementById("shopProducts"))filterProducts();
+    renderProducts("orderRecommendations",available.slice(0,4));
+    const category=document.getElementById("categoryProducts");
+    if(category)renderProducts("categoryProducts",available.filter(product=>product.category===category.dataset.category));
+    const wishlist=document.getElementById("wishlistProducts");
+    if(wishlist&&signedInUser)renderProducts("wishlistProducts",available.filter(product=>wishlistIds.has(product.id)));
+    renderCart();
+    renderCheckoutSummary();
+    renderDeliveryTotal();
   };
   renderProducts("featuredProducts",products.slice(0,4));
   renderProducts("shopProducts",products);
   renderProducts("orderRecommendations",products.slice(0,4));
+  api("/api/products").then(({products:serverProducts=[]})=>{
+    products=serverProducts.map(saved=>{const fallback=starterProducts.find(product=>product.id===Number(saved.id))||{};return {...fallback,...saved,id:Number(saved.id),price:Number(saved.price),image:saved.image||fallback.image||"",rating:Number(saved.rating)||0,reviewCount:Number(saved.reviewCount)||0};});
+    refreshProductListings();
+  }).catch(()=>{});
 
   const categoryGrid=document.getElementById("categoryProducts");
   if(categoryGrid)renderProducts("categoryProducts",products.filter(product=>product.category===categoryGrid.dataset.category));
@@ -156,12 +215,16 @@
     }
     const add=event.target.closest("[data-add]");
     if(add){
+      await authReady;
       const product=products.find(item=>item.id===Number(add.dataset.add));
       if(!product)return;
       const items=cart();
       const existing=items.find(item=>item.id===product.id||item.name===product.name);
       if(existing){Object.assign(existing,product,{quantity:(existing.quantity||1)+1});}else items.push({...product,quantity:1});
-      saveCart(items);renderCart();toast(`${product.name} added to cart`);
+      saveCart(items);renderCart();
+      if(!signedInUser&&accountServiceError){toast("Account storage is unavailable right now. Your cart is saved; try adding this item again in a moment.");return;}
+      if(!signedInUser){sessionStorage.setItem("buyfarm_return",location.pathname.split("/").pop()||"index.html");location.href="login.html";return;}
+      toast(`${product.name} added to cart`);
     }
     const quantity=event.target.closest("[data-quantity]");
     if(quantity){
@@ -175,6 +238,17 @@
     }
     if(event.target.closest("#cartButton")){const panel=document.getElementById("cartBackdrop");if(panel)panel.hidden=false;}
   });
+  document.addEventListener("submit",async event=>{
+    const form=event.target.closest("[data-product-review]");if(!form)return;
+    event.preventDefault();await authReady;
+    if(!signedInUser){sessionStorage.setItem("buyfarm_return",location.pathname.split("/").pop()||"index.html");location.href="login.html";return;}
+    const submit=form.querySelector('[type="submit"]');if(submit){submit.disabled=true;submit.textContent="Sending…";}
+    try{
+      const result=await api(`/api/products/${Number(form.dataset.productReview)}/reviews`,{method:"POST",body:JSON.stringify({rating:Number(form.elements.rating.value),comment:form.elements.comment.value})});
+      const product=products.find(item=>item.id===Number(form.dataset.productReview));if(product){product.rating=Number(result.rating)||0;product.reviewCount=Number(result.reviewCount)||0;}
+      refreshProductListings();toast("Thanks — your rating was sent to the farm owner.");
+    }catch(error){toast(error.message);if(submit){submit.disabled=false;submit.textContent="Send review";}}
+  });
 
   const renderCart=()=>{
     const items=cart();
@@ -184,26 +258,40 @@
     if(target){
       target.innerHTML=items.length?items.map(item=>`
         <article class="cart-item">
-          <div class="cart-thumb"><img src="${item.image}" alt="${item.name}" loading="lazy" onerror="this.onerror=null;this.src='${productFallback(item)}'"></div>
-          <div><h3>${item.name}</h3><strong>${money(item.price)}</strong></div>
+          <div class="cart-thumb"><img src="${escapeHtml(item.image||productFallback(item))}" data-fallback="${escapeHtml(productFallback(item))}" alt="${escapeHtml(item.name)}" loading="lazy"></div>
+          <div><h3>${escapeHtml(item.name)}</h3><strong>${money(item.price)}</strong></div>
           <div class="quantity">
-            <button type="button" data-quantity="-1" data-id="${item.id}" aria-label="Decrease ${item.name} quantity">−</button>
+          <button type="button" data-quantity="-1" data-id="${Number(item.id)}" aria-label="Decrease ${escapeHtml(item.name)} quantity">−</button>
             <span>${item.quantity}</span>
-            <button type="button" data-quantity="1" data-id="${item.id}" aria-label="Increase ${item.name} quantity">+</button>
+          <button type="button" data-quantity="1" data-id="${Number(item.id)}" aria-label="Increase ${escapeHtml(item.name)} quantity">+</button>
           </div>
         </article>`).join(""):'<p class="empty-cart">Your cart is empty.</p>';
+      target.querySelectorAll("img[data-fallback]").forEach(image=>image.addEventListener("error",()=>{image.src=image.dataset.fallback;image.removeAttribute("data-fallback");},{once:true}));
     }
     const total=document.getElementById("cartTotal");
     if(total)total.textContent=money(items.reduce((sum,item)=>sum+item.price*item.quantity,0));
   };
   renderCart();
 
-  const checkoutLineItems=document.getElementById("checkoutLineItems");
-  if(checkoutLineItems){
-    const items=cart();
-    checkoutLineItems.innerHTML=items.length?items.map(item=>`<div class="checkout-line"><span>${item.name} <small>× ${item.quantity}</small></span><strong>${money(item.price*item.quantity)}</strong></div>`).join(""):'<div class="empty-cart">Your basket is empty. <a href="products.html">Shop fresh produce</a>.</div>';
-    const total=document.getElementById("checkoutGrandTotal");if(total)total.textContent=money(items.reduce((sum,item)=>sum+item.price*item.quantity,0));
+  let deliveryOptions=[];
+  function renderCheckoutSummary(){
+    const target=document.getElementById("checkoutLineItems");
+    if(!target)return;
+    const items=cart(),delivery=read(keys.delivery,{}),speed=(document.querySelector('[name="speed"]:checked')?.value||delivery.speed||"standard").toLowerCase();
+    const option=deliveryOptions.find(item=>item.id===String(speed).toLowerCase());
+    const fee=option?Number(option.fee):Number(delivery.deliveryFee||0);
+    target.innerHTML=(items.length?items.map(item=>`<div class="checkout-line"><span>${escapeHtml(item.name)} <small>× ${Number(item.quantity)||0}</small></span><strong>${money(item.price*item.quantity)}</strong></div>`).join(""):'<div class="empty-cart">Your basket is empty. <a href="products.html">Shop fresh produce</a>.</div>')+`<div class="checkout-line delivery-fee-line"><span>${speed==="express"?"Express":"Standard"} delivery <small>${escapeHtml(option?.eta||delivery.eta||"Estimate confirmed after checkout")}</small></span><strong>${fee?money(fee):"Free"}</strong></div>`;
+    const total=document.getElementById("checkoutGrandTotal");
+    if(total)total.textContent=money(items.reduce((sum,item)=>sum+item.price*item.quantity,0)+fee);
   }
+  function renderDeliveryTotal(){
+    const total=document.getElementById("deliveryOrderTotal"),speed=document.querySelector('[name="speed"]:checked')?.value||"standard",option=deliveryOptions.find(item=>item.id===speed);
+    if(total)total.textContent=money(cart().reduce((sum,item)=>sum+item.price*item.quantity,0)+(option?.fee||0));
+  }
+  renderCheckoutSummary();
+
+  const checkoutLineItems=document.getElementById("checkoutLineItems");
+  if(checkoutLineItems)renderCheckoutSummary();
 
   const backdrop=document.getElementById("cartBackdrop");
   if(backdrop)backdrop.addEventListener("click",event=>{if(event.target===backdrop)backdrop.hidden=true;});
@@ -222,6 +310,49 @@
   const deliveryForm=document.getElementById("deliveryForm");
   if(deliveryForm){
     const savedContainer=document.getElementById("savedAddresses");
+    const savedDelivery=read(keys.delivery,null);
+    if(savedDelivery){
+      deliveryForm.querySelector('[name="name"]').value=savedDelivery.name||"";
+      deliveryForm.querySelector('[name="phone"]').value=savedDelivery.phone||"";
+      deliveryForm.querySelector('[name="address"]').value=savedDelivery.address||"";
+      deliveryForm.querySelector('[name="pincode"]').value=savedDelivery.pincode||"";
+      const selected=[...deliveryForm.querySelectorAll('[name="speed"]')].find(input=>input.value===String(savedDelivery.speed||"standard").toLowerCase());
+      if(selected)selected.checked=true;
+    }
+    const updateDeliveryTotal=()=>{
+      const selected=deliveryForm.querySelector('[name="speed"]:checked'),option=deliveryOptions.find(item=>item.id===selected?.value),total=document.getElementById("deliveryOrderTotal");
+      if(total)total.textContent=money(cart().reduce((sum,item)=>sum+item.price*item.quantity,0)+(option?.fee||0));
+      renderCheckoutSummary();
+    };
+    const continueButton=deliveryForm.querySelector('[type="submit"]');if(continueButton)continueButton.disabled=true;
+    api("/api/delivery-options").then(({options=[]})=>{
+      deliveryOptions=options;
+      for(const card of deliveryForm.querySelectorAll(".delivery-option")){
+        const option=options.find(item=>item.id===card.dataset.option),input=card.querySelector("input"),detail=card.querySelector("[data-option-detail]");
+        if(!option||!input)continue;
+        input.disabled=!option.enabled;
+        card.classList.toggle("is-disabled",!option.enabled);
+        if(detail)detail.textContent=`${option.fee?money(option.fee):"Free"} · ${option.eta}`;
+      }
+      for(const id of ["standard","express"]){
+        const option=options.find(item=>item.id===id),summary=document.querySelector(`[data-delivery-estimate="${id}"]`);
+        if(summary&&option)summary.textContent=`${option.label}: ${option.fee?money(option.fee):"Free"} · ${option.eta}${option.enabled?"":" · Unavailable"}`;
+      }
+      if(!options.some(item=>item.id===deliveryForm.querySelector('[name="speed"]:checked')?.value&&item.enabled)){
+        const first=options.find(item=>item.enabled);if(first)deliveryForm.querySelector(`[name="speed"][value="${first.id}"]`).checked=true;
+      }
+      deliveryForm.querySelectorAll(".delivery-option").forEach(card=>card.classList.toggle("is-selected",card.querySelector("input")?.checked));
+      const optionsStatus=document.getElementById("deliveryOptionsStatus"),continueButton=deliveryForm.querySelector('[type="submit"]');
+      if(optionsStatus)optionsStatus.textContent=options.some(item=>item.enabled)?"":"Delivery options are temporarily unavailable. Please reload and try again.";
+      if(continueButton)continueButton.disabled=!options.some(item=>item.enabled);
+      updateDeliveryTotal();
+    }).catch(error=>{const status=document.getElementById("deliveryOptionsStatus");if(status)status.textContent=error.message;const submit=deliveryForm.querySelector('[type="submit"]');if(submit)submit.disabled=true;});
+    deliveryForm.querySelectorAll('[name="speed"]').forEach(input=>input.addEventListener("change",()=>{
+      deliveryForm.querySelectorAll(".delivery-option").forEach(card=>card.classList.toggle("is-selected",card.querySelector("input")?.checked));
+      updateDeliveryTotal();
+    }));
+    deliveryForm.querySelectorAll(".delivery-option").forEach(card=>card.classList.toggle("is-selected",card.querySelector("input")?.checked));
+    updateDeliveryTotal();
     const paintAddresses=addresses=>{
       if(!savedContainer)return;
       savedContainer.replaceChildren();
@@ -229,28 +360,26 @@
       addresses.forEach(address=>{const button=document.createElement("button");button.className="saved-address";button.type="button";button.textContent=`${address.label||"Saved"} · ${address.pincode}`;button.addEventListener("click",()=>{deliveryForm.querySelector('[name="name"]').value=address.name||"";deliveryForm.querySelector('[name="phone"]').value=address.phone||"";deliveryForm.querySelector('[name="address"]').value=address.address||"";deliveryForm.querySelector('[name="pincode"]').value=address.pincode||"";toast("Saved address loaded");});savedContainer.append(button);});
     };
     authReady.then(async()=>{if(!signedInUser)return;try{paintAddresses((await api("/api/addresses")).addresses);}catch(error){toast(error.message);}});
-    document.querySelectorAll("[data-city]").forEach(button=>{
-      button.addEventListener("click",()=>{
-        document.querySelectorAll("[data-city]").forEach(chip=>chip.classList.remove("active"));
-        button.classList.add("active");
-        const address=deliveryForm.querySelector('[name="address"]');
-        if(address)address.value=`${button.dataset.city}, `;
-        address?.focus();
-      });
-    });
     const locationButton=document.getElementById("locationButton");
     if(locationButton&&navigator.geolocation){
       locationButton.addEventListener("click",()=>{
         const status=document.getElementById("locationStatus");
-        if(status)status.textContent="Getting your location...";
-        navigator.geolocation.getCurrentPosition(position=>{
-          const address=deliveryForm.querySelector('[name="address"]');
-          if(address)address.value=`Pinned location: ${position.coords.latitude.toFixed(5)}, ${position.coords.longitude.toFixed(5)}`;
-          if(status)status.textContent="Location pinned successfully.";
-          toast("Location pinned");
-        },()=>{if(status)status.textContent="Location permission was not available.";});
+        locationButton.disabled=true;
+        if(status)status.textContent="Getting your location…";
+        navigator.geolocation.getCurrentPosition(async position=>{
+          if(status)status.textContent="Looking up the street address…";
+          try{
+            const result=await api("/api/location/reverse",{method:"POST",body:JSON.stringify({lat:position.coords.latitude,lon:position.coords.longitude})});
+            const address=deliveryForm.querySelector('[name="address"]');
+            if(address)address.value=result.address;
+            if(result.pincode)deliveryForm.querySelector('[name="pincode"]').value=result.pincode;
+            if(status)status.textContent="Address added. Please check it before continuing.";
+            toast("Delivery address filled in");
+          }catch(error){if(status)status.textContent=error.message;}
+          finally{locationButton.disabled=false;}
+        },()=>{if(status)status.textContent="Location permission was not available. Enter your address manually.";locationButton.disabled=false;},{enableHighAccuracy:true,timeout:10000,maximumAge:120000});
       });
-    }
+    }else if(locationButton){locationButton.disabled=true;const status=document.getElementById("locationStatus");if(status)status.textContent="Your browser does not support location. Enter the address manually.";}
     deliveryForm.addEventListener("submit",async event=>{
     event.preventDefault();
     if(!cart().length){toast("Your cart is empty. Add products before checkout.");window.location.href="products.html";return;}
@@ -262,7 +391,9 @@
       return;
     }
     const data=new FormData(deliveryForm);
-    const delivery={name:String(data.get("name")||"").trim(),phone:String(data.get("phone")||"").trim(),address:String(data.get("address")||"").trim(),pincode:String(data.get("pincode")||"").trim()};
+    const speed=String(data.get("speed")||"standard"),option=deliveryOptions.find(item=>item.id===speed);
+    if(!option||!option.enabled){toast("Choose an available delivery option.");return;}
+    const delivery={name:String(data.get("name")||"").trim(),phone:String(data.get("phone")||"").trim(),address:String(data.get("address")||"").trim(),pincode:String(data.get("pincode")||"").trim(),speed,deliveryFee:option.fee,eta:option.eta};
     if(!delivery.name||!/^\d{10}$/.test(delivery.phone)||delivery.address.length<5||!/^\d{6}$/.test(delivery.pincode)){toast("Complete valid delivery details");return;}
     const saveAddress=deliveryForm.querySelector('[name="saveAddress"]')?.checked;
     if(saveAddress){try{await api("/api/addresses",{method:"POST",body:JSON.stringify({name:delivery.name,phone:delivery.phone,address:delivery.address,pincode:delivery.pincode,label:"Delivery"})});}catch(error){toast(error.message);return;}}
@@ -278,7 +409,7 @@
     const password=String(data.get("password")||"");
     const submit=loginForm.querySelector('[type="submit"]');
     if(submit)submit.disabled=true;
-    try{const result=await api("/api/auth/login",{method:"POST",body:JSON.stringify({email,password})});signedInUser={...result.user,is_admin:Boolean(result.isAdmin)};updateAccountLinks();document.getElementById("signinSuccess")?.removeAttribute("hidden");toast("Welcome back to BuyFarm");setTimeout(()=>{location.href=safeReturnPage();},500);}catch(error){toast(error.message);if(submit)submit.disabled=false;}
+    try{const result=await api("/api/auth/login",{method:"POST",body:JSON.stringify({email,password})});signedInUser={...result.user,is_admin:Boolean(result.isAdmin)};updateAccountLinks();document.getElementById("signinSuccess")?.removeAttribute("hidden");toast("Welcome back to BuyFarm");setTimeout(()=>{location.href=safeReturnPage();},500);}catch(error){if(error.status===401){const target=new URL("register.html",location.href);if(email)target.searchParams.set("email",email);showAccountStatus("We couldn’t sign you in. Check your details, or create an account if you’re new here.","Create an account",target.href);}else toast(error.message);if(submit)submit.disabled=false;}
   });
 
   const registerForm=document.getElementById("registerForm");
@@ -290,7 +421,7 @@
       event.preventDefault();const data=new FormData(registerForm);const name=String(data.get("name")||"").trim(),email=String(data.get("email")||"").trim(),secret=String(data.get("password")||""),confirm=String(data.get("confirmPassword")||"");
       if(secret!==confirm){toast("Your passwords do not match.");registerForm.elements.confirmPassword.focus();return;}
       const submit=registerForm.querySelector('[type="submit"]');if(submit)submit.disabled=true;
-      try{const result=await api("/api/auth/register",{method:"POST",body:JSON.stringify({name,email,password:secret})});signedInUser={...result.user,is_admin:Boolean(result.isAdmin)};updateAccountLinks();toast("Your BuyFarm account is ready");setTimeout(()=>{location.href=safeReturnPage();},500);}catch(error){toast(error.message);if(submit)submit.disabled=false;}
+      try{const result=await api("/api/auth/register",{method:"POST",body:JSON.stringify({name,email,password:secret})});signedInUser={...result.user,is_admin:Boolean(result.isAdmin)};updateAccountLinks();toast("Your BuyFarm account is ready");setTimeout(()=>{location.href=safeReturnPage();},500);}catch(error){if(error.status===409){const target=new URL("login.html",location.href);target.searchParams.set("email",email);showAccountStatus(error.message,"Sign in instead",target.href);}else toast(error.message);if(submit)submit.disabled=false;}
     });
   }
   document.querySelectorAll("[data-toggle-password]").forEach(button=>button.addEventListener("click",()=>{const input=button.closest(".password-field")?.querySelector("input");if(!input)return;const reveal=input.type==="password";input.type=reveal?"text":"password";button.textContent=reveal?"Hide":"Show";button.setAttribute("aria-label",`${reveal?"Hide":"Show"} password`);}));
@@ -308,10 +439,50 @@
     const submit=paymentForm.querySelector('[type="submit"]');if(submit)submit.disabled=true;
     try{const result=await api("/api/orders",{method:"POST",body:JSON.stringify({payment:method,delivery:read(keys.delivery,null),items:cart().map(({id,quantity})=>({id,quantity}))})});saveCart([]);write(keys.delivery,null);location.href=`payend.html?order=${encodeURIComponent(result.order.id)}`;}catch(error){toast(error.message);if(submit)submit.disabled=false;}
   });
+  if(location.pathname.endsWith("payment.html")){
+    api("/api/delivery-options").then(({options=[]})=>{
+      deliveryOptions=options;
+      const delivery=read(keys.delivery,{}),option=options.find(item=>item.id===String(delivery.speed||"standard").toLowerCase());
+      if(option){delivery.deliveryFee=option.fee;delivery.eta=option.eta;write(keys.delivery,delivery);}
+      renderCheckoutSummary();
+    }).catch(error=>toast(error.message));
+  }
 
   const ordersTarget=document.getElementById("ordersList");
   if(ordersTarget){
-    (async()=>{await authReady;if(!signedInUser){sessionStorage.setItem("buyfarm_return","orders.html");location.replace("login.html");return;}try{const {orders}=await api("/api/orders");ordersTarget.replaceChildren();if(!orders.length){ordersTarget.innerHTML='<div class="empty-state orders-empty"><span>📦</span><h2>Your next favorite basket starts here.</h2><p>When you place an order, you’ll find its details and delivery address here.</p><a class="button primary" href="products.html">Shop the harvest</a></div>';return;}orders.forEach(order=>{const card=document.createElement("article");card.className="order-card order-detail-card";const info=document.createElement("div"),id=document.createElement("strong"),detail=document.createElement("p"),date=new Date(order.created_at).toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"}),items=Array.isArray(order.items)?order.items:[];id.textContent=`Order ${order.id.slice(0,8).toUpperCase()}`;detail.textContent=`${items.reduce((sum,item)=>sum+item.quantity,0)} items · ${date} · ${money(order.total)}`;info.append(id,detail);const status=document.createElement("span");status.className="order-status";status.textContent=order.status;card.append(info,status);ordersTarget.append(card);});}catch(error){ordersTarget.innerHTML=`<div class="empty-state">${error.message}</div>`;}})();
+    const steps=["Placed","Confirmed","Preparing","Out for delivery","Delivered"];
+    const textNode=(tag,className,text)=>{const node=document.createElement(tag);node.className=className;node.textContent=text;return node;};
+    const paintOrders=orders=>{
+      ordersTarget.replaceChildren();
+      if(!orders.length){const empty=document.createElement("div");empty.className="empty-state orders-empty";empty.innerHTML='<span>📦</span><h2>Your next favorite basket starts here.</h2><p>When you place an order, you’ll find its details and delivery address here.</p><a class="button primary" href="products.html">Shop the harvest</a>';ordersTarget.append(empty);return;}
+      for(const order of orders){
+        const card=document.createElement("article");card.className="order-card order-detail-card";
+        const head=document.createElement("div");head.className="order-card-head";
+        const title=textNode("strong","order-reference",`Order ${String(order.id).slice(0,8).toUpperCase()}`);
+        const items=Array.isArray(order.items)?order.items:[],date=new Date(order.created_at).toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"});
+        const summary=textNode("p","order-card-summary",`${items.reduce((sum,item)=>sum+(Number(item.quantity)||0),0)} items · ${date} · ${money(order.total)}`);
+        const chip=textNode("span",`order-status ${order.status==="Cancelled"?"is-cancelled":""}`,order.status);
+        const details=document.createElement("div");details.append(title,summary);head.append(details,chip);card.append(head);
+        const index=steps.indexOf(order.status),progress=document.createElement("section");progress.className=`order-tracking${index<0?" is-cancelled":""}`;progress.setAttribute("aria-label",`Order status: ${order.status}`);
+        if(index>=0){
+          const percent=index/(steps.length-1)*100;progress.setAttribute("role","progressbar");progress.setAttribute("aria-valuemin","0");progress.setAttribute("aria-valuemax","100");progress.setAttribute("aria-valuenow",String(Math.round(percent)));progress.setAttribute("aria-valuetext",order.status);
+          const rail=document.createElement("div");rail.className="order-progress-rail";const fill=document.createElement("span");fill.className="order-progress-fill";fill.style.width=`${percent}%`;rail.append(fill);progress.append(rail);
+          const stageList=document.createElement("ol");stageList.className="order-progress-steps";
+          steps.forEach((step,stepIndex)=>{const stage=document.createElement("li");stage.className=stepIndex<index?"is-complete":stepIndex===index?"is-current":"";const dot=document.createElement("span");dot.className="order-progress-dot";dot.setAttribute("aria-hidden","true");const label=textNode("span","",step);stage.append(dot,label);stageList.append(stage);});progress.append(stageList);
+        }else{progress.append(textNode("p","order-cancelled-note","This order was cancelled."));}
+        card.append(progress);
+        const orderContents=document.createElement("div");orderContents.className="customer-order-details";
+        const basket=document.createElement("ul");basket.className="customer-order-items";items.forEach(item=>basket.append(textNode("li","",`${item.name} × ${item.quantity} · ${money((Number(item.price)||0)*(Number(item.quantity)||0))}`)));
+        const delivery=order.delivery||{};const deliveryText=textNode("p","customer-order-delivery",`${delivery.speed||"Delivery"}${delivery.eta?` · ${delivery.eta}`:""}${delivery.address?` · ${delivery.address}, ${delivery.pincode||""}`:""}`);
+        orderContents.append(basket,deliveryText);card.append(orderContents);ordersTarget.append(card);
+      }
+    };
+    const refreshOrders=async()=>{
+      await authReady;if(!signedInUser){sessionStorage.setItem("buyfarm_return","orders.html");location.replace("login.html");return;}
+      try{const {orders}=await api("/api/orders");paintOrders(orders);}catch(error){ordersTarget.replaceChildren(textNode("div","empty-state",error.message));}
+    };
+    refreshOrders();
+    window.setInterval(()=>{if(document.visibilityState==="visible")refreshOrders();},20000);
   }
 
   const accountName=document.getElementById("accountName"),accountEmail=document.getElementById("accountEmail"),accountAddresses=document.getElementById("accountAddresses");

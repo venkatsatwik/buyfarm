@@ -8,10 +8,20 @@ const path = require("node:path");
 const handleApi = require("./api/handler");
 
 const root = path.join(__dirname, "public");
+const productImages = path.join(__dirname, ".data", "product-images");
 const mime = { ".html":"text/html; charset=utf-8", ".css":"text/css; charset=utf-8", ".js":"text/javascript; charset=utf-8", ".svg":"image/svg+xml", ".png":"image/png", ".webp":"image/webp", ".jpg":"image/jpeg", ".jpeg":"image/jpeg" };
 const server = http.createServer((req,res) => {
   const url = new URL(req.url, "http://localhost");
   if (url.pathname.startsWith("/api/")) return handleApi(req,res);
+  if (/^\/product-images\/[a-f0-9-]{36}\.(?:jpg|png|webp)$/i.test(url.pathname)) {
+    const file = path.join(productImages, path.basename(url.pathname));
+    fs.stat(file, (error, stats) => {
+      if (error || !stats.isFile()) { res.writeHead(404, {"Content-Type":"text/plain; charset=utf-8"}).end("Image not found"); return; }
+      res.writeHead(200, {"Content-Type":mime[path.extname(file).toLowerCase()], "Cache-Control":"public, max-age=31536000, immutable", "X-Content-Type-Options":"nosniff"});
+      fs.createReadStream(file).pipe(res);
+    });
+    return;
+  }
   let pathname;
   try { pathname = decodeURIComponent(url.pathname); } catch { res.writeHead(400).end("Bad request"); return; }
   if (pathname === "/") pathname = "/index.html";

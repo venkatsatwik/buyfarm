@@ -7,11 +7,12 @@ BuyFarm is a responsive farm-produce shop with customer accounts, saved addresse
 ```text
 public/              Storefront pages, CSS, browser JavaScript, and images
 api/                 Vercel serverless API entry point and request handlers
-db/                  PostgreSQL schema
+db/                  PostgreSQL schema and migrations
 tests/               API smoke checks
 server.js            Local Node.js development server
 package.json         Runtime dependencies and commands
 vercel.json          Vercel static output configuration
+.data/               Local SQLite database and uploaded product covers (ignored by Git)
 ```
 
 ## Pages
@@ -23,22 +24,32 @@ vercel.json          Vercel static output configuration
 - `public/wishlist.html`: saved products
 - `public/buyonline.html`, `public/payment.html`, and `public/payend.html`: delivery and order flow
 - `public/orders.html`: account order history
-- `public/admin.html`: owner-only order dashboard with delivery information and status updates
+- `public/admin.html`: separate owner dashboard for orders, products, reviews, delivery settings, and printable bills
 - `public/contactus.html`: saves support messages with a reference number
 
 ## Account and data storage
 
-Customer accounts, password hashes, sessions, saved addresses, wishlists, orders, and contact messages are stored in a persistent local SQLite database during development, or PostgreSQL when `DATABASE_URL` is set. Passwords are hashed with Node's `scrypt`; the plain password is never stored in the browser or database. A random session token is stored in an `HttpOnly`, `SameSite=Lax` cookie, while only its hash is stored in the database. The cart remains on the current device in local storage.
+Customer accounts, password hashes, Google identity links, sessions, saved addresses, wishlists, orders, contact messages, products, and reviews are stored in local SQLite during development or PostgreSQL when `DATABASE_URL` is set. Passwords are hashed with Node's `scrypt`; the plain password is never stored in the browser or database. A random session token is stored in an `HttpOnly`, `SameSite=Lax` cookie, while only its hash is stored in the database. The cart remains on the current device in local storage, and adding a product now saves the cart then asks the customer to sign in.
 
-Orders currently accept cash on delivery only. The order is saved to the customer's history and the owner dashboard; no card or UPI details are collected or processed.
+The owner can add products from the dashboard with a required JPEG, PNG, or WebP cover image (maximum 2.5 MB), edit price/trending/availability, or permanently delete a product. Deletion removes the product from the catalogue and customer wishlists, along with its reviews and cover image; past orders keep their saved item snapshots. Customers must sign in to rate a product. Each account can keep one review per product and update it later. Ratings appear on product cards, and the owner can see customer names, email addresses, star ratings, and comments in the Reviews tab.
+
+Development uploads are saved in `.data/product-images` and served by `server.js`. Add `.data/` to your local backups, but do not commit it to Git. For Vercel, connect a **public Vercel Blob store** to the project; product image uploads are stored there and served from their public URLs. The API rejects uploads until Blob is connected, so production images do not disappear with Vercel's temporary filesystem.
+
+Orders currently accept cash on delivery only. The server checks current product prices and delivery fees when it saves an order; browser-supplied totals are ignored. The initial delivery options are Standard (free, 3–5 days) and Express (₹29, 1–2 days), and the owner can change these in the dashboard. The order is saved to the customer's history and owner dashboard; no card or UPI details are collected or processed.
 
 ## Receiving and managing orders
 
-Every order is stored in PostgreSQL in production (or local SQLite during development) with its customer, product snapshot, total, payment choice, delivery details, and status. Customers can only read their own order history. The owner dashboard at `/admin.html` can read all orders and update their status.
+Every order is stored in PostgreSQL in production (or local SQLite during development) with its customer, product snapshot, total, payment choice, delivery details, and status. Customers can only read their own order history. The owner dashboard at `/admin.html` can read all orders, update status, print a bill with the customer's name/contact/address/items, edit current prices and trending products, and adjust delivery settings. Customer order history polls for status changes every 20 seconds while open.
 
 Owner access requires both a signed-in account whose email matches `BUYFARM_ADMIN_EMAIL` and a private `BUYFARM_ADMIN_KEY` of at least 32 random bytes. The key is entered in the dashboard and stays in the current browser tab's session storage. This second check is needed because BuyFarm account registration does not verify email ownership. Generate a key with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`. Keep it out of source control and never put it in frontend code.
 
-New-order email alerts are optional. Configure `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `BUYFARM_ADMIN_EMAIL` on the server. Resend requires a permitted sender; for production, use an address on a domain verified with Resend. The email contains the customer name/email, items, amount, and payment choice, while delivery address and phone remain in the protected dashboard. If sending fails, the order still stays saved and visible in the dashboard. The order total is not proof of payment settlement; payments are currently demo choices.
+Order and review email alerts use Resend. Configure `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `BUYFARM_ADMIN_EMAIL` on the server. Resend requires a permitted sender; for production, use an address on a domain verified with Resend. Each new order email includes the customer name/email, items, amount, and payment choice; delivery address and phone remain in the protected dashboard. Each new or updated product review sends the owner its product, stars, customer name/email, and comment. Reviews remain in the dashboard if Resend is unavailable. The dashboard shows whether owner email alerts are configured.
+
+Optional SMS alerts use Twilio. Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, and the owner's `BUYFARM_ADMIN_PHONE`. The customer gets an SMS when the owner changes order status; the owner gets an SMS for new orders and status changes. Twilio trial accounts may only message verified recipients. Without these credentials, orders still appear in the dashboard and customer order progress still updates there; the site does not claim that a text was sent.
+
+Google sign-in is optional and the button appears only when all three server settings are present: `BUYFARM_GOOGLE_CLIENT_ID`, `BUYFARM_GOOGLE_CLIENT_SECRET`, and `BUYFARM_GOOGLE_REDIRECT_URI`. The server uses an authorization-code flow with state, nonce, PKCE, and server-side Google ID-token signature/claim checks; no Google access or ID token is stored. Register the exact callback URI in the Google Cloud OAuth web client (for Vercel, use `https://buyfarm.vercel.app/api/handler?__path=%2Fapi%2Fauth%2Fgoogle%2Fcallback`). The redirect URI must match exactly.
+
+The “Use my current location” action asks the browser for permission. If `GOOGLE_MAPS_API_KEY` is configured, the server sends the coordinates to Google's reverse-geocoding service and fills the address and postal code; otherwise the customer can enter the address manually. Keep this key server-side and restrict it to the Geocoding API.
 
 ## Run locally
 
@@ -55,8 +66,8 @@ Open `http://localhost:4173`. The API creates its tables on first use. `db/init.
 
 ## Deployment plan
 
-For Vercel, connect a PostgreSQL database and configure `DATABASE_URL` in the project's environment settings before deploying. `vercel.json` publishes the `public/` directory as the site while the root `api/` directory contains the serverless API. Vercel's serverless filesystem is temporary, so the local `.data/buyfarm.sqlite` database is for development only. Also set `BUYFARM_ADMIN_EMAIL`, `BUYFARM_ADMIN_KEY`, and (when ready for notifications) `RESEND_API_KEY` plus `RESEND_FROM_EMAIL` in Vercel's server-side environment settings. Do not commit `.env` or add these secrets to browser JavaScript. The `api/[...path].js` handler serves the account, customer order, and owner order APIs; `db/init.sql` describes its PostgreSQL tables. A Docker image is optional for local or self-hosted runs and is not required for Vercel.
+For Vercel, connect PostgreSQL and a **public Blob store** to the project before deploying. Vercel provides the server credentials for the connected Blob store. `vercel.json` publishes the `public/` directory while `api/` contains the serverless API. Vercel's serverless filesystem is temporary, so local `.data/buyfarm.sqlite` and local product uploads are for development only. Also set `BUYFARM_ADMIN_EMAIL` and `BUYFARM_ADMIN_KEY`. Configure `RESEND_API_KEY` and `RESEND_FROM_EMAIL` if order/review email alerts are required; otherwise they remain visible in the owner dashboard. Add `TWILIO_*` / `BUYFARM_ADMIN_PHONE`, `GOOGLE_MAPS_API_KEY`, and `BUYFARM_GOOGLE_*` only if you enable those integrations. Keep secrets in Vercel's server-side Environment Variables and out of Git and browser JavaScript. Vercel redeploys after environment variable changes. `api/[...path].js` routes the customer and owner APIs; `db/init.sql` describes the PostgreSQL tables. Docker is optional for local or self-hosted runs and is not required for Vercel.
 
 ## Checks
 
-Run the API smoke checks with `pnpm test`. They exercise registration, password hashing, login, sessions across a process restart, wishlists, addresses, orders, and support messages using a temporary SQLite database.
+Run the API smoke checks with `pnpm test`. They exercise registration, password hashing, login, sessions across a process restart, wishlist and address storage, product and cover image creation/deletion, ratings and review alerts, orders and owner email alerts, and support messages using a temporary SQLite database.

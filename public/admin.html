@@ -4,42 +4,63 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f7f8f3">
-  <title>BuyFarm | Owner orders</title>
+  <title>BuyFarm | Owner dashboard</title>
   <link rel="stylesheet" href="css/buyfarm.css?v=latest">
 </head>
-<body>
-  <header class="site-header">
-    <div class="container nav">
-      <a class="brand" href="index.html"><img src="assets/logo.svg" alt=""><span>BuyFarm</span></a>
-      <nav class="main-nav" aria-label="Main navigation"><a href="index.html">Home</a><a href="products.html">Products</a><a href="orders.html">My orders</a><a href="contactus.html">Contact</a></nav>
-      <div class="nav-actions"><a class="nav-button" href="account.html">My account</a><a class="nav-button primary" href="login.html">Sign in</a></div>
+<body class="owner-app">
+  <header class="owner-app-header">
+    <div class="container owner-app-nav">
+      <a class="brand" href="admin.html"><img src="assets/logo.svg" alt=""><span>BuyFarm <small>OWNER</small></span></a>
+      <div class="owner-app-actions"><a class="nav-button" href="index.html">View storefront ↗</a><button class="nav-button" id="logoutButton" type="button">Sign out</button></div>
     </div>
   </header>
   <main class="container owner-page">
     <section class="owner-hero">
-      <div><span class="eyebrow">BuyFarm management</span><h1 class="page-title">Your orders, at a glance.</h1><p>Review incoming baskets, check delivery details, and keep customers up to date.</p></div>
+      <div><span class="eyebrow">Private store management</span><h1 class="page-title">Your store, in one place.</h1><p>Update the produce list, manage delivery options, follow incoming orders and print customer bills.</p></div>
       <span class="owner-hero-art" aria-hidden="true">🌿</span>
     </section>
     <section class="owner-gate" id="ownerGate" aria-labelledby="ownerGateTitle">
       <span class="owner-lock" aria-hidden="true">🔐</span>
-      <div><h2 id="ownerGateTitle">Owner access</h2><p id="ownerGateMessage">Enter the private owner access key from your local <code>.env</code> setup. It will stay only in this browser tab.</p></div>
+      <div><h2 id="ownerGateTitle">Owner access</h2><p id="ownerGateMessage">Sign in with the configured owner email, then enter your private dashboard key. The key stays in this browser tab.</p></div>
       <form id="ownerKeyForm" class="owner-key-form"><label for="ownerKey">Owner access key</label><div><input id="ownerKey" name="key" type="password" autocomplete="off" required minlength="32" placeholder="Paste your owner key"><button class="button primary" type="submit">Unlock dashboard <span aria-hidden="true">→</span></button></div><small id="ownerGateError" role="status" aria-live="polite"></small></form>
     </section>
     <section id="ownerDashboard" hidden>
       <div class="owner-metrics" aria-live="polite">
         <article class="owner-metric"><span>Recent orders</span><strong id="ownerOrderCount">—</strong><small>Latest 250 orders</small></article>
         <article class="owner-metric"><span>Needs attention</span><strong id="ownerPendingCount">—</strong><small>Placed or confirmed</small></article>
-        <article class="owner-metric"><span>Order value</span><strong id="ownerOrderValue">—</strong><small>Order totals, not payment settlements</small></article>
+        <article class="owner-metric"><span>Order value</span><strong id="ownerOrderValue">—</strong><small>Saved COD order totals</small></article>
       </div>
       <div class="owner-alert" id="ownerEmailNotice" role="status"><span aria-hidden="true">✉</span><p></p></div>
-      <section class="owner-orders-panel" aria-labelledby="ownerOrdersTitle">
-        <div class="owner-list-heading"><div><span class="eyebrow">Order desk</span><h2 id="ownerOrdersTitle">Customer orders</h2><p>Delivery details are visible only to the configured owner.</p></div><button type="button" class="button secondary" id="refreshOwnerOrders">↻ Refresh</button></div>
+      <nav class="owner-tabs" aria-label="Owner dashboard sections" role="tablist">
+        <button class="is-active" type="button" role="tab" aria-selected="true" data-owner-tab="orders">Orders <span id="ownerTabOrderCount">0</span></button>
+        <button type="button" role="tab" aria-selected="false" data-owner-tab="products">Products</button>
+        <button type="button" role="tab" aria-selected="false" data-owner-tab="reviews">Reviews <span id="ownerTabReviewCount">0</span></button>
+        <button type="button" role="tab" aria-selected="false" data-owner-tab="delivery">Delivery settings</button>
+      </nav>
+      <section class="owner-panel owner-orders-panel" data-owner-panel="orders" aria-labelledby="ownerOrdersTitle">
+        <div class="owner-list-heading"><div><span class="eyebrow">Order desk</span><h2 id="ownerOrdersTitle">Customer orders</h2><p>Changes to status appear in customers’ My orders page.</p></div><button type="button" class="button secondary" id="refreshOwnerOrders">↻ Refresh</button></div>
         <div class="owner-filters"><label class="owner-search">Search orders<input id="ownerSearch" type="search" placeholder="Name, email, product, order ID"></label><label>Status<select id="ownerStatusFilter"><option value="all">All statuses</option></select></label></div>
         <div class="owner-order-list" id="ownerOrderList" aria-live="polite"><div class="owner-loading"><span aria-hidden="true">🌱</span><p>Loading your orders…</p></div></div>
       </section>
+      <section class="owner-panel owner-products-panel" data-owner-panel="products" aria-labelledby="ownerProductsTitle" hidden>
+        <div class="owner-list-heading"><div><span class="eyebrow">Storefront catalogue</span><h2 id="ownerProductsTitle">Products and prices</h2><p>Manage product details, cover photos, prices and availability.</p></div><button type="button" class="button secondary" id="refreshOwnerProducts">↻ Refresh products</button></div>
+        <form class="owner-product-create" id="ownerProductCreateForm">
+          <div class="owner-create-heading"><div><span class="eyebrow">Add to your shop</span><h3>New product</h3><p>Every product needs a cover image. JPEG, PNG or WebP, up to 2.5 MB.</p></div><div class="owner-image-preview" id="ownerImagePreviewWrap" hidden><img id="ownerImagePreview" alt="New product cover preview"></div></div>
+          <div class="owner-create-fields"><label>Product name<input name="name" minlength="2" maxlength="80" placeholder="e.g. Farm fresh mangoes" required></label><label>Category<select name="category" required><option value="Fruits">Fruits</option><option value="Vegetables">Vegetables</option><option value="Grains">Grains</option><option value="Other">Other</option></select></label><label>Unit / pack<input name="unit" maxlength="30" placeholder="e.g. 1 kg" required></label><label>Price (₹)<input name="price" type="number" min="0" max="1000000" step="1" placeholder="0" required></label><label class="owner-cover-input">Cover image<input name="image" type="file" accept="image/jpeg,image/png,image/webp" required></label><label class="owner-switch-row owner-featured-input"><input name="featured" type="checkbox"><span>Show as trending</span></label></div>
+          <button class="button primary" type="submit">Add product</button><p class="owner-form-status" id="ownerProductCreateStatus" role="status" aria-live="polite"></p>
+        </form>
+        <div class="owner-products-grid" id="ownerProductsList" aria-live="polite"><div class="owner-loading"><span>🌱</span><p>Loading products…</p></div></div>
+      </section>
+      <section class="owner-panel owner-reviews-panel" data-owner-panel="reviews" aria-labelledby="ownerReviewsTitle" hidden>
+        <div class="owner-list-heading"><div><span class="eyebrow">Customer feedback</span><h2 id="ownerReviewsTitle">Ratings and reviews</h2><p>New reviews also email the configured owner address when Resend is active.</p></div><button type="button" class="button secondary" id="refreshOwnerReviews">↻ Refresh reviews</button></div>
+        <div class="owner-reviews-list" id="ownerReviewsList" aria-live="polite"><div class="owner-loading"><span>⭐</span><p>Loading customer reviews…</p></div></div>
+      </section>
+      <section class="owner-panel owner-delivery-panel" data-owner-panel="delivery" aria-labelledby="ownerDeliveryTitle" hidden>
+        <div class="owner-list-heading"><div><span class="eyebrow">Checkout choices</span><h2 id="ownerDeliveryTitle">Delivery options</h2><p>Update fees and estimates shown to customers. Order totals use these server-saved fees.</p></div><button type="button" class="button secondary" id="refreshDeliveryOptions">↻ Reload</button></div>
+        <div class="owner-delivery-grid" id="ownerDeliveryOptions" aria-live="polite"></div>
+      </section>
     </section>
   </main>
-  <footer class="site-footer"><div class="container"><span>© 2026 BuyFarm · Fresh from local farms</span><nav aria-label="Footer"><a href="products.html">Shop</a><a href="account.html">My account</a><a href="contactus.html">Contact</a></nav></div></footer>
   <div id="buyfarm-toast" class="toast" role="status" aria-live="polite"></div>
   <script src="app.js?v=latest"></script>
   <script src="admin.js?v=latest"></script>

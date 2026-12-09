@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS product_reviews (
   id UUID PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
   user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5), comment TEXT NOT NULL DEFAULT '',
+  order_id UUID REFERENCES orders(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(user_id,product_id)
 );
 CREATE INDEX IF NOT EXISTS product_reviews_created_idx ON product_reviews(created_at DESC);
@@ -96,6 +97,9 @@ const ensureSchema = () => schemaReady ||= (storageMode === "sqlite" ? (()=>{
   if(!userColumns.includes("google_sub"))sqlite.exec("ALTER TABLE users ADD COLUMN google_sub TEXT");
   const productColumns=sqlite.prepare("PRAGMA table_info(products)").all().map(column=>column.name);
   for(const [name,definition] of [["name","TEXT NOT NULL DEFAULT ''"],["category","TEXT NOT NULL DEFAULT 'Other'"],["unit","TEXT NOT NULL DEFAULT 'each'"],["color","TEXT NOT NULL DEFAULT '#78a66c'"],["image","TEXT"]])if(!productColumns.includes(name))sqlite.exec(`ALTER TABLE products ADD COLUMN ${name} ${definition}`);
+  const reviewColumns=sqlite.prepare("PRAGMA table_info(product_reviews)").all().map(column=>column.name);
+  if(!reviewColumns.includes("order_id"))sqlite.exec("ALTER TABLE product_reviews ADD COLUMN order_id TEXT REFERENCES orders(id) ON DELETE SET NULL");
+  sqlite.exec("CREATE INDEX IF NOT EXISTS product_reviews_order_idx ON product_reviews(order_id)");
   sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_idx ON users (google_sub) WHERE google_sub IS NOT NULL");
   return Promise.resolve();
 })() : pool.query(schemaSql).then(()=>pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT")).then(()=>pool.query("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_idx ON users (google_sub) WHERE google_sub IS NOT NULL")).then(async()=>{
@@ -104,6 +108,8 @@ const ensureSchema = () => schemaReady ||= (storageMode === "sqlite" ? (()=>{
   await pool.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS unit TEXT NOT NULL DEFAULT 'each'");
   await pool.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS color TEXT NOT NULL DEFAULT '#78a66c'");
   await pool.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS image TEXT");
+  await pool.query("ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS order_id UUID REFERENCES orders(id) ON DELETE SET NULL");
+  await pool.query("CREATE INDEX IF NOT EXISTS product_reviews_order_idx ON product_reviews(order_id)");
 })).then(async()=>{
   const seeded=await pool.query("SELECT value FROM app_settings WHERE key='default-catalog-seeded'");
   if(!seeded.rows.length){
@@ -224,10 +230,11 @@ async function sendOrderNotification(order,user) {
     if(!response.ok)console.warn("BuyFarm order email was not accepted by Resend (HTTP",response.status+").");
   } catch { console.warn("BuyFarm order email could not be delivered; the order remains saved in the owner dashboard."); }
 }
-async function sendReviewNotification(review,product,user) {
+async function sendReviewNotification(review,product,user,order) {
   if(!process.env.RESEND_API_KEY||!process.env.RESEND_FROM_EMAIL||!adminEmailConfigured())return;
   const rating=Number(review.rating)||0,stars="★".repeat(rating)+"☆".repeat(5-rating);
-  const html=`<div style="font-family:Arial,sans-serif;color:#183e28;max-width:600px;margin:auto"><p style="color:#2d7a4b;font-weight:bold;letter-spacing:.12em">BUYFARM · CUSTOMER REVIEW</p><h1 style="font-size:24px">${escapeHtml(product.name)}</h1><p style="font-size:22px;color:#b47a1b">${stars}</p><p>${escapeHtml(user.full_name)} (${escapeHtml(user.email)}) left a ${rating}-star rating.</p>${review.comment?`<blockquote style="margin:16px 0;padding:14px 18px;border-left:3px solid #83b887;background:#f3f8f1">${escapeHtml(review.comment)}</blockquote>`:"<p>No written comment was added.</p>"}<p>Open the BuyFarm owner dashboard to review customer feedback.</p></div>`;
+  const orderRef=String(order?.id||"").slice(0,8).toUpperCase();
+  const html=`<div style="font-family:Arial,sans-serif;color:#183e28;max-width:600px;margin:auto"><p style="color:#2d7a4b;font-weight:bold;letter-spacing:.12em">BUYFARM · CUSTOMER REVIEW</p><h1 style="font-size:24px">${escapeHtml(product.name)}</h1><p style="font-size:22px;color:#b47a1b">${stars}</p><p>${escapeHtml(user.full_name)} (${escapeHtml(user.email)}) left a ${rating}-star rating.</p><p>Verified delivered order ${escapeHtml(orderRef)}.</p>${review.comment?`<blockquote style="margin:16px 0;padding:14px 18px;border-left:3px solid #83b887;background:#f3f8f1">${escapeHtml(review.comment)}</blockquote>`:"<p>No written comment was added.</p>"}<p>Open the BuyFarm owner dashboard to review customer feedback.</p></div>`;
   try{
     const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:`Bearer ${process.env.RESEND_API_KEY}`,"Content-Type":"application/json"},body:JSON.stringify({from:process.env.RESEND_FROM_EMAIL,to:[process.env.BUYFARM_ADMIN_EMAIL],subject:`BuyFarm review · ${product.name} · ${rating}/5`,html}),signal:AbortSignal.timeout(5000)});
     if(!response.ok)console.warn("BuyFarm review email was not accepted by Resend (HTTP",response.status+").");
@@ -397,7 +404,8 @@ async function route(req, res) {
         const claims=await verifyGoogleIdToken(tokenData.id_token,saved.nonce,config.clientId),user=await googleUser(claims);
         const token=crypto.randomBytes(32).toString("base64url"),expiry=new Date(Date.now()+SESSION_DAYS*86400000);
         await pool.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,$3)",[tokenHash(token),user.id,expiry]);
-        res.statusCode=303;res.setHeader("Set-Cookie",[sessionCookieValue(req,token),clearGoogleStateCookie(req)]);res.setHeader("Location",`/${safeOauthReturn(saved.returnPage)}?oauth=success`);res.end();return;
+        const landingPage=ownerEmailMatches(user)?"admin.html":safeOauthReturn(saved.returnPage);
+        res.statusCode=303;res.setHeader("Set-Cookie",[sessionCookieValue(req,token),clearGoogleStateCookie(req)]);res.setHeader("Location",`/${landingPage}?oauth=success`);res.end();return;
       } catch(error) {
         console.warn("BuyFarm Google sign-in failed:",error.message);
         if(error.code==="GOOGLE_ACCOUNT_NOT_FOUND"){
@@ -489,17 +497,25 @@ async function route(req, res) {
     const user = await currentUser(req);
     if (!user) return send(res, 401, { error: "Sign in to continue." });
 
-    const reviewMatch=path.match(/^\/api\/products\/(\d{1,10})\/reviews$/);
-    if(reviewMatch&&method==="POST"){
-      const id=Number(reviewMatch[1]),input=await body(req),rating=Number(input.rating),comment=String(input.comment||"").trim();
+    const orderReviewMatch=path.match(/^\/api\/orders\/((?:[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}))\/reviews$/i);
+    if(orderReviewMatch&&method==="POST"){
+      const orderResult=await pool.query("SELECT id,status,items FROM orders WHERE id=$1 AND user_id=$2",[orderReviewMatch[1],user.id]);
+      if(!orderResult.rows.length)return send(res,404,{error:"That order could not be found in your account."});
+      const order=orderResult.rows[0];
+      if(order.status!=="Delivered")return send(res,409,{error:"You can review this order after it has been marked delivered."});
+      const input=await body(req),id=Number(input.productId),rating=Number(input.rating),comment=String(input.comment||"").trim();
       if(!Number.isInteger(rating)||rating<1||rating>5||comment.length>1000)return send(res,400,{error:"Choose a 1–5 star rating and keep your review under 1,000 characters."});
-      const productResult=await pool.query("SELECT id,name FROM products WHERE id=$1 AND active=1",[id]);
-      if(!productResult.rows.length)return send(res,404,{error:"This product is not available for review."});
-      const saved=await pool.query("INSERT INTO product_reviews(id,product_id,user_id,rating,comment) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,product_id) DO UPDATE SET rating=excluded.rating,comment=excluded.comment,created_at=now() RETURNING id,rating,comment,created_at",[crypto.randomUUID(),id,user.id,rating,comment]);
+      const orderItems=decodeJson(order.items),purchased=Array.isArray(orderItems)&&orderItems.some(item=>Number(item.id)===id);
+      if(!Number.isSafeInteger(id)||id<1||!purchased)return send(res,403,{error:"You can only review products included in this delivered order."});
+      const productResult=await pool.query("SELECT id,name FROM products WHERE id=$1",[id]);
+      if(!productResult.rows.length)return send(res,404,{error:"This product is no longer available for review."});
+      const saved=await pool.query("INSERT INTO product_reviews(id,product_id,user_id,rating,comment,order_id) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id,product_id) DO UPDATE SET rating=excluded.rating,comment=excluded.comment,order_id=excluded.order_id,created_at=now() RETURNING id,product_id,rating,comment,order_id,created_at",[crypto.randomUUID(),id,user.id,rating,comment,order.id]);
       const aggregate=await pool.query("SELECT COALESCE(AVG(rating),0) AS rating,COUNT(*) AS review_count FROM product_reviews WHERE product_id=$1",[id]);
-      await sendReviewNotification(saved.rows[0],productResult.rows[0],user);
+      await sendReviewNotification(saved.rows[0],productResult.rows[0],user,order);
       return send(res,201,{review:saved.rows[0],rating:Number(aggregate.rows[0].rating||0),reviewCount:Number(aggregate.rows[0].review_count||0)});
     }
+    const legacyReviewMatch=path.match(/^\/api\/products\/(\d{1,10})\/reviews$/);
+    if(legacyReviewMatch&&method==="POST")return send(res,409,{error:"Reviews are available from My orders after delivery is complete."});
 
     if (path === "/api/admin/orders" || path.startsWith("/api/admin/orders/")) {
       if(!adminEmailConfigured()||!adminKeyConfigured())return send(res,503,{error:"Owner access is not configured. Set BUYFARM_ADMIN_EMAIL and a 32-byte BUYFARM_ADMIN_KEY."});
@@ -547,7 +563,7 @@ async function route(req, res) {
         }catch(error){await deleteProductImage(image).catch(()=>{});if(error.code==="23505"||error.errcode===2067)return send(res,409,{error:"Another product was added at the same time. Refresh the catalogue and try again."});throw error;}
       }
       if(path==="/api/admin/reviews"&&method==="GET"){
-        const result=await pool.query("SELECT r.id,r.product_id,r.user_id,r.rating,r.comment,r.created_at,p.name AS product_name,u.full_name AS customer_name,u.email AS customer_email FROM product_reviews r JOIN products p ON p.id=r.product_id JOIN users u ON u.id=r.user_id ORDER BY r.created_at DESC LIMIT 250");
+        const result=await pool.query("SELECT r.id,r.product_id,r.user_id,r.rating,r.comment,r.order_id,r.created_at,o.created_at AS order_created_at,p.name AS product_name,u.full_name AS customer_name,u.email AS customer_email FROM product_reviews r JOIN products p ON p.id=r.product_id JOIN users u ON u.id=r.user_id LEFT JOIN orders o ON o.id=r.order_id ORDER BY r.created_at DESC");
         return send(res,200,{reviews:result.rows});
       }
       const match=path.match(/^\/api\/admin\/products\/(\d{1,10})$/);
@@ -619,7 +635,8 @@ async function route(req, res) {
     if (path === "/api/orders" && method === "GET") {
       const result = await pool.query("SELECT id,items,total,payment_method,status,delivery,created_at FROM orders WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100", [user.id]);
       const orders=result.rows.map(order=>({...order,items:decodeJson(order.items),delivery:decodeJson(order.delivery)}));
-      return send(res, 200, { orders });
+      const reviewResult=await pool.query("SELECT product_id,rating,comment,order_id,created_at FROM product_reviews WHERE user_id=$1 ORDER BY created_at DESC",[user.id]);
+      return send(res, 200, { orders,reviews:reviewResult.rows });
     }
     if (path === "/api/orders" && method === "POST") {
       const input = await body(req);

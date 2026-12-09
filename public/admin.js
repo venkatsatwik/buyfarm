@@ -1,6 +1,8 @@
 (() => {
   "use strict";
-  const keyName="buyfarm_owner_key",gate=document.getElementById("ownerGate"),dashboard=document.getElementById("ownerDashboard");
+  const keyName="buyfarm_owner_key";
+  if(new URLSearchParams(location.search).get("oauth")==="success")sessionStorage.removeItem(keyName);
+  const gate=document.getElementById("ownerGate"),dashboard=document.getElementById("ownerDashboard");
   const form=document.getElementById("ownerKeyForm"),errorTarget=document.getElementById("ownerGateError"),orderList=document.getElementById("ownerOrderList");
   const statusFilter=document.getElementById("ownerStatusFilter"),searchInput=document.getElementById("ownerSearch");
   const money=value=>`₹${Number(value||0).toLocaleString("en-IN")}`;
@@ -85,7 +87,7 @@
   function paintReviews(){
     const target=document.getElementById("ownerReviewsList");if(!target)return;target.replaceChildren();document.getElementById("ownerTabReviewCount").textContent=String(reviews.length);
     if(!reviews.length){const empty=node("div","owner-empty");empty.append(node("span","","⭐"),node("h3","","No reviews yet"),node("p","","Customer ratings and comments will show here after they review a product."));target.append(empty);return;}
-    reviews.forEach(review=>{const card=node("article","owner-review-card"),heading=node("div","owner-review-heading");heading.append(node("div","",review.product_name),node("time","owner-review-date",dateText(review.created_at)));card.append(heading,node("div","owner-review-stars",`${"★".repeat(Number(review.rating)||0)}${"☆".repeat(5-(Number(review.rating)||0))} · ${Number(review.rating)||0}/5`),node("p","owner-review-comment",review.comment||"Rating only — no written comment."),node("p","owner-review-customer",`${review.customer_name||"Customer"} · ${review.customer_email||""}`));target.append(card);});
+    reviews.forEach(review=>{const card=node("article","owner-review-card"),heading=node("div","owner-review-heading");heading.append(node("div","",review.product_name),node("time","owner-review-date",dateText(review.created_at)));card.append(heading,node("div","owner-review-stars",`${"★".repeat(Number(review.rating)||0)}${"☆".repeat(5-(Number(review.rating)||0))} · ${Number(review.rating)||0}/5`),node("p","owner-review-comment",review.comment||"Rating only — no written comment."),node("p","owner-review-customer",`${review.customer_name||"Customer"} · ${review.customer_email||""}`),node("p","owner-review-order",review.order_id?`Verified delivered order · ${String(review.order_id).slice(0,8).toUpperCase()}`:"Earlier customer review"));target.append(card);});
   }
   async function loadReviews(showMessage=true){try{reviews=(await adminRequest("/api/admin/reviews")).reviews||[];paintReviews();}catch(error){if(showMessage)notify(error.message);}}
   async function loadDeliveryOptions(showMessage=true){try{deliveryOptions=(await adminRequest("/api/admin/delivery-options")).options||[];paintDeliveryOptions();}catch(error){if(showMessage)notify(error.message);}}
@@ -125,7 +127,7 @@
   document.getElementById("refreshOwnerProducts").addEventListener("click",()=>loadProducts());
   document.getElementById("refreshOwnerReviews").addEventListener("click",()=>loadReviews());
   document.getElementById("refreshDeliveryOptions").addEventListener("click",()=>loadDeliveryOptions());
-  document.querySelectorAll("[data-owner-tab]").forEach(button=>button.addEventListener("click",()=>setTab(button.dataset.ownerTab)));
+  document.querySelectorAll("[data-owner-tab]").forEach(button=>button.addEventListener("click",()=>{setTab(button.dataset.ownerTab);if(button.dataset.ownerTab==="reviews")loadReviews(false);}));
   statusFilter.addEventListener("change",paintOrders);searchInput.addEventListener("input",paintOrders);
   if(ownerKey)unlock(ownerKey);
 })();

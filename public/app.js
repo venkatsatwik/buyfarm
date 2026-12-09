@@ -25,9 +25,10 @@
   ];
   const starterProducts=products;
 
-  const keys={cart:"buyfarm_cart",delivery:"buyfarm_delivery"};
+  const keys={cart:"buyfarm_cart",delivery:"buyfarm_delivery"},ownerKeyStorageKey="buyfarm_owner_key";
   const returnPages=new Set(["index.html","products.html","productsfruits.html","productsgrains.html","productsvegetables.html","buyonline.html","payment.html","orders.html","account.html","wishlist.html","admin.html"]);
   const safeReturnPage=(fallback="account.html")=>{const page=sessionStorage.getItem("buyfarm_return");sessionStorage.removeItem("buyfarm_return");return returnPages.has(page)?page:fallback;};
+  const authenticatedReturnPage=()=>{const requested=safeReturnPage();return signedInUser?.is_admin?"admin.html":requested;};
   const read=(key,fallback)=>{try{const value=localStorage.getItem(key);return value?JSON.parse(value):fallback;}catch{return fallback;}};
   const write=(key,value)=>localStorage.setItem(key,JSON.stringify(value));
   const cart=()=>{const saved=read(keys.cart,[]);if(!Array.isArray(saved))return [];return saved.map(item=>{const product=products.find(entry=>entry.id===Number(item.id)),quantity=Number(item.quantity);return product&&Number.isInteger(quantity)&&quantity>0?{...product,quantity}:null;}).filter(Boolean);};
@@ -61,6 +62,9 @@
   };
   authReady.then(async()=>{
     updateAccountLinks();
+    const currentPage=location.pathname.split("/").pop();
+    if(signedInUser?.is_admin&&currentPage==="admin.html"&&new URLSearchParams(location.search).get("oauth")==="success")sessionStorage.removeItem(ownerKeyStorageKey);
+    if(signedInUser?.is_admin&&["login.html","register.html"].includes(currentPage)){sessionStorage.removeItem(ownerKeyStorageKey);location.replace("admin.html");return;}
     if(!signedInUser&&accountServiceError){document.querySelectorAll("[data-account-status]").forEach(status=>{status.textContent="Account storage is temporarily unavailable. Please try again in a moment.";status.hidden=false;});}
     if(signedInUser){try{const result=await api("/api/wishlist");wishlistIds=new Set(result.productIds);document.querySelectorAll("[data-wishlist]").forEach(button=>setWishlistButton(button,wishlistIds.has(Number(button.dataset.wishlist))));}catch{}}
     if(location.pathname.endsWith("payment.html")){
@@ -159,7 +163,7 @@
           <div class="product-row"><strong class="price">${money(product.price)}</strong>
             <button type="button" class="add-button" data-add="${Number(product.id)}" aria-label="Add ${escapeHtml(product.name)} to cart">+</button>
           </div>
-          <div class="product-feedback"><span class="product-rating" aria-label="${product.reviewCount?`${Number(product.rating).toFixed(1)} out of 5 stars`:"No ratings yet"}"><span aria-hidden="true">${product.reviewCount?"★".repeat(Math.round(product.rating))+"☆".repeat(5-Math.round(product.rating)):"☆☆☆☆☆"}</span> ${product.reviewCount?`${Number(product.rating).toFixed(1)} · ${Number(product.reviewCount)} reviews`:"New · be the first to rate"}</span><details class="product-review-details"><summary>Rate this product</summary><form class="product-review-form" data-product-review="${Number(product.id)}"><label>Your rating<select name="rating" required><option value="">Choose stars</option><option value="5">★★★★★ · Loved it</option><option value="4">★★★★ · Great</option><option value="3">★★★ · Good</option><option value="2">★★ · Fair</option><option value="1">★ · Needs improvement</option></select></label><label>Your review <span>(optional)</span><textarea name="comment" maxlength="1000" rows="3" placeholder="What should other shoppers know?"></textarea></label><button class="button secondary" type="submit">Send review</button></form></details></div>
+          <div class="product-feedback"><span class="product-rating" aria-label="${product.reviewCount?`${Number(product.rating).toFixed(1)} out of 5 stars`:"No ratings yet"}"><span aria-hidden="true">${product.reviewCount?"★".repeat(Math.round(product.rating))+"☆".repeat(5-Math.round(product.rating)):"☆☆☆☆☆"}</span> ${product.reviewCount?`${Number(product.rating).toFixed(1)} · ${Number(product.reviewCount)} reviews`:"No ratings yet"}</span><a class="product-review-link" href="orders.html">Rate after delivery · My orders</a></div>
         </div>
       </article>`).join("");
     target.querySelectorAll(".product-image").forEach(image=>image.addEventListener("error",()=>{image.src=image.dataset.fallback;image.removeAttribute("data-fallback");},{once:true}));
@@ -211,7 +215,7 @@
       return;
     }
     if(event.target.closest("#logoutButton")){
-      try{await api("/api/auth/logout",{method:"POST",body:"{}"});signedInUser=null;wishlistIds.clear();document.querySelectorAll("[data-wishlist]").forEach(button=>setWishlistButton(button,false));updateAccountLinks();toast("You’re signed out");if(["account.html","orders.html","wishlist.html","admin.html"].includes(location.pathname.split("/").pop()))location.href="index.html";}catch(error){toast(error.message);}return;
+      try{await api("/api/auth/logout",{method:"POST",body:"{}"});signedInUser=null;wishlistIds.clear();sessionStorage.removeItem(ownerKeyStorageKey);document.querySelectorAll("[data-wishlist]").forEach(button=>setWishlistButton(button,false));updateAccountLinks();toast("You’re signed out");if(["account.html","orders.html","wishlist.html","admin.html"].includes(location.pathname.split("/").pop()))location.href="index.html";}catch(error){toast(error.message);}return;
     }
     const add=event.target.closest("[data-add]");
     if(add){
@@ -238,18 +242,6 @@
     }
     if(event.target.closest("#cartButton")){const panel=document.getElementById("cartBackdrop");if(panel)panel.hidden=false;}
   });
-  document.addEventListener("submit",async event=>{
-    const form=event.target.closest("[data-product-review]");if(!form)return;
-    event.preventDefault();await authReady;
-    if(!signedInUser){sessionStorage.setItem("buyfarm_return",location.pathname.split("/").pop()||"index.html");location.href="login.html";return;}
-    const submit=form.querySelector('[type="submit"]');if(submit){submit.disabled=true;submit.textContent="Sending…";}
-    try{
-      const result=await api(`/api/products/${Number(form.dataset.productReview)}/reviews`,{method:"POST",body:JSON.stringify({rating:Number(form.elements.rating.value),comment:form.elements.comment.value})});
-      const product=products.find(item=>item.id===Number(form.dataset.productReview));if(product){product.rating=Number(result.rating)||0;product.reviewCount=Number(result.reviewCount)||0;}
-      refreshProductListings();toast("Thanks — your rating was sent to the farm owner.");
-    }catch(error){toast(error.message);if(submit){submit.disabled=false;submit.textContent="Send review";}}
-  });
-
   const renderCart=()=>{
     const items=cart();
     const countElement=document.getElementById("cartCount");
@@ -409,7 +401,7 @@
     const password=String(data.get("password")||"");
     const submit=loginForm.querySelector('[type="submit"]');
     if(submit)submit.disabled=true;
-    try{const result=await api("/api/auth/login",{method:"POST",body:JSON.stringify({email,password})});signedInUser={...result.user,is_admin:Boolean(result.isAdmin)};updateAccountLinks();document.getElementById("signinSuccess")?.removeAttribute("hidden");toast("Welcome back to BuyFarm");setTimeout(()=>{location.href=safeReturnPage();},500);}catch(error){if(error.status===401){const target=new URL("register.html",location.href);if(email)target.searchParams.set("email",email);showAccountStatus("We couldn’t sign you in. Check your details, or create an account if you’re new here.","Create an account",target.href);}else toast(error.message);if(submit)submit.disabled=false;}
+    try{const result=await api("/api/auth/login",{method:"POST",body:JSON.stringify({email,password})});signedInUser={...result.user,is_admin:Boolean(result.isAdmin)};if(signedInUser.is_admin)sessionStorage.removeItem(ownerKeyStorageKey);updateAccountLinks();document.getElementById("signinSuccess")?.removeAttribute("hidden");toast(signedInUser.is_admin?"Welcome back. Opening the owner dashboard…":"Welcome back to BuyFarm");setTimeout(()=>{location.href=authenticatedReturnPage();},500);}catch(error){if(error.status===401){const target=new URL("register.html",location.href);if(email)target.searchParams.set("email",email);showAccountStatus("We couldn’t sign you in. Check your details, or create an account if you’re new here.","Create an account",target.href);}else toast(error.message);if(submit)submit.disabled=false;}
   });
 
   const registerForm=document.getElementById("registerForm");
@@ -421,7 +413,7 @@
       event.preventDefault();const data=new FormData(registerForm);const name=String(data.get("name")||"").trim(),email=String(data.get("email")||"").trim(),secret=String(data.get("password")||""),confirm=String(data.get("confirmPassword")||"");
       if(secret!==confirm){toast("Your passwords do not match.");registerForm.elements.confirmPassword.focus();return;}
       const submit=registerForm.querySelector('[type="submit"]');if(submit)submit.disabled=true;
-      try{const result=await api("/api/auth/register",{method:"POST",body:JSON.stringify({name,email,password:secret})});signedInUser={...result.user,is_admin:Boolean(result.isAdmin)};updateAccountLinks();toast("Your BuyFarm account is ready");setTimeout(()=>{location.href=safeReturnPage();},500);}catch(error){if(error.status===409){const target=new URL("login.html",location.href);target.searchParams.set("email",email);showAccountStatus(error.message,"Sign in instead",target.href);}else toast(error.message);if(submit)submit.disabled=false;}
+      try{const result=await api("/api/auth/register",{method:"POST",body:JSON.stringify({name,email,password:secret})});signedInUser={...result.user,is_admin:Boolean(result.isAdmin)};if(signedInUser.is_admin)sessionStorage.removeItem(ownerKeyStorageKey);updateAccountLinks();toast(result.isAdmin?"Owner account ready. Opening the dashboard…":"Your BuyFarm account is ready");setTimeout(()=>{location.href=authenticatedReturnPage();},500);}catch(error){if(error.status===409){const target=new URL("login.html",location.href);target.searchParams.set("email",email);showAccountStatus(error.message,"Sign in instead",target.href);}else toast(error.message);if(submit)submit.disabled=false;}
     });
   }
   document.querySelectorAll("[data-toggle-password]").forEach(button=>button.addEventListener("click",()=>{const input=button.closest(".password-field")?.querySelector("input");if(!input)return;const reveal=input.type==="password";input.type=reveal?"text":"password";button.textContent=reveal?"Hide":"Show";button.setAttribute("aria-label",`${reveal?"Hide":"Show"} password`);}));
@@ -452,7 +444,7 @@
   if(ordersTarget){
     const steps=["Placed","Confirmed","Preparing","Out for delivery","Delivered"];
     const textNode=(tag,className,text)=>{const node=document.createElement(tag);node.className=className;node.textContent=text;return node;};
-    const paintOrders=orders=>{
+    const paintOrders=(orders,reviews=[])=>{
       ordersTarget.replaceChildren();
       if(!orders.length){const empty=document.createElement("div");empty.className="empty-state orders-empty";empty.innerHTML='<span>📦</span><h2>Your next favorite basket starts here.</h2><p>When you place an order, you’ll find its details and delivery address here.</p><a class="button primary" href="products.html">Shop the harvest</a>';ordersTarget.append(empty);return;}
       for(const order of orders){
@@ -472,14 +464,35 @@
         }else{progress.append(textNode("p","order-cancelled-note","This order was cancelled."));}
         card.append(progress);
         const orderContents=document.createElement("div");orderContents.className="customer-order-details";
-        const basket=document.createElement("ul");basket.className="customer-order-items";items.forEach(item=>basket.append(textNode("li","",`${item.name} × ${item.quantity} · ${money((Number(item.price)||0)*(Number(item.quantity)||0))}`)));
+        const basket=document.createElement("ul");basket.className="customer-order-items";items.forEach(item=>{
+          const line=textNode("li","customer-order-item",`${item.name} × ${item.quantity} · ${money((Number(item.price)||0)*(Number(item.quantity)||0))}`);basket.append(line);
+          if(order.status!=="Delivered")return;
+          const prior=reviews.find(review=>Number(review.product_id)===Number(item.id));
+          const block=document.createElement("div");block.className="order-review-block";
+          const form=document.createElement("form");form.className="order-review-form";form.dataset.orderReview=order.id;
+          const ratingLabel=textNode("label","","Your rating"),rating=document.createElement("select");rating.name="rating";rating.required=true;
+          for(const [value,label] of [["","Choose a rating"],["5","★★★★★ · Loved it"],["4","★★★★ · Great"],["3","★★★ · Good"],["2","★★ · Fair"],["1","★ · Needs improvement"]])rating.add(new Option(label,value));
+          const commentLabel=textNode("label","","Your review · optional"),comment=document.createElement("textarea");comment.name="comment";comment.maxLength=1000;comment.rows=3;comment.placeholder="How was this item?";
+          if(prior){rating.value=String(prior.rating);comment.value=prior.comment||"";}
+          ratingLabel.append(rating);commentLabel.append(comment);const submit=textNode("button","button secondary",prior?"Update review":"Send review");submit.type="submit";form.append(ratingLabel,commentLabel,submit);
+          form.addEventListener("submit",async event=>{
+            event.preventDefault();submit.disabled=true;submit.textContent="Saving…";
+            try{
+              const saved=await api(`/api/orders/${encodeURIComponent(order.id)}/reviews`,{method:"POST",body:JSON.stringify({productId:Number(item.id),rating:Number(rating.value),comment:comment.value})});
+              const refreshed=await api("/api/orders"),product=products.find(entry=>entry.id===Number(item.id));
+              if(product)Object.assign(product,{rating:saved.rating,reviewCount:saved.reviewCount});
+              paintOrders(refreshed.orders||[],refreshed.reviews||[]);toast(prior?"Your review was updated.":"Thanks — your delivered order review was sent.");
+            }catch(error){toast(error.message);submit.disabled=false;submit.textContent=prior?"Update review":"Send review";}
+          });
+          block.append(form);line.append(block);
+        });
         const delivery=order.delivery||{};const deliveryText=textNode("p","customer-order-delivery",`${delivery.speed||"Delivery"}${delivery.eta?` · ${delivery.eta}`:""}${delivery.address?` · ${delivery.address}, ${delivery.pincode||""}`:""}`);
         orderContents.append(basket,deliveryText);card.append(orderContents);ordersTarget.append(card);
       }
     };
     const refreshOrders=async()=>{
       await authReady;if(!signedInUser){sessionStorage.setItem("buyfarm_return","orders.html");location.replace("login.html");return;}
-      try{const {orders}=await api("/api/orders");paintOrders(orders);}catch(error){ordersTarget.replaceChildren(textNode("div","empty-state",error.message));}
+      try{const {orders,reviews=[]}=await api("/api/orders");paintOrders(orders,reviews);}catch(error){ordersTarget.replaceChildren(textNode("div","empty-state",error.message));}
     };
     refreshOrders();
     window.setInterval(()=>{if(document.visibilityState==="visible")refreshOrders();},20000);

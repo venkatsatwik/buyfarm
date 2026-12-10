@@ -87,6 +87,23 @@ CREATE TABLE IF NOT EXISTS product_reviews (
 ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS order_id UUID REFERENCES orders(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS product_reviews_created_idx ON product_reviews(created_at DESC);
 CREATE INDEX IF NOT EXISTS product_reviews_order_idx ON product_reviews(order_id);
+CREATE TABLE IF NOT EXISTS order_reviews (
+  order_id UUID PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  comment TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS order_reviews_user_idx ON order_reviews(user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS order_review_ratings (
+  order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  product_id INTEGER NOT NULL,
+  product_name TEXT NOT NULL,
+  rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY(order_id, product_id)
+);
+CREATE INDEX IF NOT EXISTS order_review_ratings_product_idx ON order_review_ratings(product_id);
 CREATE TABLE IF NOT EXISTS app_settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL

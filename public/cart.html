@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Review your BuyFarm basket, choose a delivery address, and place your order.">
+  <title>BuyFarm | Your cart</title>
+  <link rel="stylesheet" href="css/buyfarm.css?v=latest">
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="index.html"><img src="assets/logo.svg" alt=""><span>BuyFarm</span></a>
+      <nav class="main-nav" aria-label="Main navigation"><a href="index.html">Home</a><a href="products.html">Products</a><a href="orders.html">My orders</a><a href="contactus.html">Contact</a></nav>
+      <div class="nav-actions"><button class="nav-button" id="cartButton" type="button">Cart <span class="count" id="cartCount">0</span></button><a class="nav-button primary" href="login.html">Sign in</a></div>
+    </div>
+  </header>
+  <main class="container cart-page" id="cartPage">
+    <section class="page-heading cart-page-heading"><span class="eyebrow">Fresh picks, all in one place</span><h1 class="page-title">Your basket</h1><p>Review your items, pick a delivery address, and place your order from here.</p></section>
+    <div class="full-cart-layout">
+      <section class="full-cart-card">
+        <div class="full-cart-card-heading"><div><span class="eyebrow">Your selection</span><h2>Basket items <span class="full-cart-count" id="cartPageCount">0 items</span></h2></div><a class="text-link" href="products.html">Keep shopping →</a></div>
+        <div class="full-cart-items" id="cartPageItems" aria-live="polite"></div>
+      </section>
+      <aside class="full-cart-summary">
+        <span class="eyebrow">Order summary</span><h2>Almost at your door</h2>
+        <div class="cart-summary-line"><span>Items subtotal</span><strong id="cartPageSubtotal">₹0</strong></div>
+        <div class="cart-summary-line"><span>Delivery</span><strong id="cartPageDeliveryFee">Choose address</strong></div>
+        <div class="cart-summary-line cart-summary-total"><span>Total</span><strong id="cartPageTotal">₹0</strong></div>
+        <p class="payment-demo-note">Cash on delivery. You pay your delivery partner when the order arrives.</p>
+        <button class="button primary full cart-proceed-button" id="cartProceedButton" type="button">Proceed to checkout <span>→</span></button>
+        <section class="cart-checkout-details" id="cartCheckoutDetails" hidden>
+          <div class="chosen-address-card"><div><span class="eyebrow">Delivering to</span><strong id="chosenAddressName"></strong><p id="chosenAddressText"></p><small id="chosenAddressPhone"></small></div><button class="text-link" id="changeAddressButton" type="button">Change</button></div>
+          <fieldset class="cart-delivery-options"><legend>Delivery speed</legend>
+            <label class="delivery-option" data-cart-option="standard"><input type="radio" name="cartSpeed" value="standard" checked><span><strong>Standard</strong><small data-cart-option-detail="standard">Free · 3–5 days</small></span></label>
+            <label class="delivery-option" data-cart-option="express"><input type="radio" name="cartSpeed" value="express"><span><strong>Express</strong><small data-cart-option-detail="express">₹29 · 1–2 days</small></span></label>
+          </fieldset>
+          <div class="cart-cod-choice"><span class="payment-choice-icon">₹</span><span><strong>Cash on delivery</strong><small>Pay when your basket arrives.</small></span><span class="cart-cod-check" aria-label="Selected">✓</span></div>
+          <button class="button primary full" id="cartPlaceOrder" type="button">Place my order <span>→</span></button>
+          <p class="cart-checkout-note">Your address is used for this delivery. We only save it for next time if you choose that below.</p>
+        </section>
+      </aside>
+    </div>
+  </main>
+  <footer class="site-footer"><div class="container"><span>© 2026 BuyFarm · Fresh from local farms</span><nav aria-label="Footer"><a href="products.html">Shop</a><a href="orders.html">My orders</a><a href="wishlist.html">Wishlist</a><a href="account.html">My account</a><a href="contactus.html">Contact</a></nav></div></footer>
+
+  <dialog class="cart-address-dialog" id="cartAddressDialog" aria-labelledby="cartAddressTitle">
+    <div class="cart-address-dialog-head"><div><span class="eyebrow">Delivery address</span><h2 id="cartAddressTitle">Where should we send your basket?</h2></div><button class="close-button" id="closeAddressDialog" type="button" aria-label="Close address chooser">×</button></div>
+    <section id="savedAddressStage"><p class="muted">Choose a saved address or add a new one for this order.</p><div class="cart-address-choices" id="cartAddressChoices"></div><button class="button secondary full" id="addAddressButton" type="button">＋ Add a new address</button></section>
+    <section id="newAddressStage" hidden>
+      <button class="text-link cart-address-back" id="backToSavedAddresses" type="button">← Back to saved addresses</button>
+      <form id="cartNewAddressForm" class="cart-new-address-form">
+        <label>Full name<input name="name" required minlength="2" autocomplete="name" placeholder="Your name"></label>
+        <label>Mobile number<input name="phone" type="tel" required inputmode="numeric" pattern="[0-9]{10}" autocomplete="tel" placeholder="10-digit mobile number"></label>
+        <label class="cart-address-wide">Delivery address<textarea name="address" rows="3" required minlength="5" autocomplete="street-address" placeholder="House number, street, area, city"></textarea></label>
+        <button class="location-button cart-location-button" id="cartLocationButton" type="button">📍 Use my current location</button><p class="location-status cart-location-status" id="cartLocationStatus" role="status" aria-live="polite"></p>
+        <label>Pincode<input name="pincode" required inputmode="numeric" pattern="[0-9]{6}" autocomplete="postal-code" placeholder="6-digit pincode"></label>
+        <label class="cart-save-address"><input name="saveAddress" type="checkbox"><span><strong>Save this address for next time?</strong><small>It will be saved to your BuyFarm account under your name.</small></span></label>
+        <button class="button primary full cart-address-use" type="submit">Use this address <span>→</span></button>
+      </form>
+    </section>
+  </dialog>
+
+  <aside class="drawer-backdrop" id="cartBackdrop" hidden><div class="drawer"><div class="drawer-header"><h2>Your cart</h2><button class="close-button" type="button" data-close-cart aria-label="Close cart">×</button></div><div class="cart-items" id="cartItems"></div><div class="cart-footer"><div class="cart-total"><span>Total</span><strong id="cartTotal">₹0</strong></div><button class="button primary full" id="checkoutButton" type="button">Open full cart</button></div></div></aside>
+  <div id="buyfarm-toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js?v=latest"></script>
+</body>
+</html>

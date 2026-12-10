@@ -87,7 +87,16 @@
   function paintReviews(){
     const target=document.getElementById("ownerReviewsList");if(!target)return;target.replaceChildren();document.getElementById("ownerTabReviewCount").textContent=String(reviews.length);
     if(!reviews.length){const empty=node("div","owner-empty");empty.append(node("span","","⭐"),node("h3","","No reviews yet"),node("p","","Customer ratings and comments will show here after they review a product."));target.append(empty);return;}
-    reviews.forEach(review=>{const card=node("article","owner-review-card"),heading=node("div","owner-review-heading");heading.append(node("div","",review.product_name),node("time","owner-review-date",dateText(review.created_at)));card.append(heading,node("div","owner-review-stars",`${"★".repeat(Number(review.rating)||0)}${"☆".repeat(5-(Number(review.rating)||0))} · ${Number(review.rating)||0}/5`),node("p","owner-review-comment",review.comment||"Rating only — no written comment."),node("p","owner-review-customer",`${review.customer_name||"Customer"} · ${review.customer_email||""}`),node("p","owner-review-order",review.order_id?`Verified delivered order · ${String(review.order_id).slice(0,8).toUpperCase()}`:"Earlier customer review"));target.append(card);});
+    reviews.forEach(review=>{
+      const card=node("article","owner-review-card"),heading=node("div","owner-review-heading"),title=review.order_id?`Order ${String(review.order_id).slice(0,8).toUpperCase()} review`:review.product_name||"Product review";
+      heading.append(node("div","",title),node("time","owner-review-date",dateText(review.created_at)));card.append(heading);
+      const ratingList=node("ul","owner-review-rating-list");
+      (review.ratings||[]).forEach(rating=>{const value=Number(rating.rating)||0;ratingList.append(node("li","owner-review-rating-row",`${rating.product_name||"Product"} · ${"★".repeat(value)}${"☆".repeat(5-value)} · ${value}/5`));});
+      if(ratingList.children.length)card.append(ratingList);
+      card.append(node("p","owner-review-comment",review.comment||"Rating only — no written comment."),node("p","owner-review-customer",`${review.customer_name||"Customer"} · ${review.customer_email||""}`));
+      if(review.order_id)card.append(node("p","owner-review-order",`Verified delivered order · ${String(review.order_id).slice(0,8).toUpperCase()}`));
+      target.append(card);
+    });
   }
   async function loadReviews(showMessage=true){try{reviews=(await adminRequest("/api/admin/reviews")).reviews||[];paintReviews();}catch(error){if(showMessage)notify(error.message);}}
   async function loadDeliveryOptions(showMessage=true){try{deliveryOptions=(await adminRequest("/api/admin/delivery-options")).options||[];paintDeliveryOptions();}catch(error){if(showMessage)notify(error.message);}}

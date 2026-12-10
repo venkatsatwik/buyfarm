@@ -22,7 +22,7 @@ vercel.json          Vercel static output configuration
 - `public/login.html` and `public/register.html`: server-backed customer accounts
 - `public/account.html`: customer profile and saved delivery addresses
 - `public/wishlist.html`: saved products
-- `public/buyonline.html`, `public/payment.html`, and `public/payend.html`: delivery and order flow
+- `public/cart.html` and `public/payend.html`: full-page cart checkout and order confirmation (`buyonline.html` and `payment.html` redirect to the cart for old links)
 - `public/orders.html`: account order history
 - `public/admin.html`: separate owner dashboard for orders, products, reviews, delivery settings, and printable bills
 - `public/contactus.html`: saves support messages with a reference number
@@ -31,7 +31,9 @@ vercel.json          Vercel static output configuration
 
 Customer accounts, password hashes, Google identity links, sessions, saved addresses, wishlists, orders, contact messages, products, and reviews are stored in local SQLite during development or PostgreSQL when `DATABASE_URL` is set. Passwords are hashed with Node's `scrypt`; the plain password is never stored in the browser or database. A random session token is stored in an `HttpOnly`, `SameSite=Lax` cookie, while only its hash is stored in the database. The cart remains on the current device in local storage, and adding a product now saves the cart then asks the customer to sign in.
 
-The owner can add products from the dashboard with a required JPEG, PNG, or WebP cover image (maximum 2.5 MB), edit price/trending/availability, or permanently delete a product. Deletion removes the product from the catalogue and customer wishlists, along with its reviews and cover image; past orders keep their saved item snapshots. Signed-in customers can rate and review purchased items only after the owner marks the order Delivered. Each account can keep one review per product and update it later from My orders. Ratings appear on product cards, and all saved reviews appear in the owner's Reviews tab with customer and delivered-order details.
+The owner can add products from the dashboard with a required JPEG, PNG, or WebP cover image (maximum 2.5 MB), edit price/trending/availability, or permanently delete a product. Deletion removes the product from the catalogue and customer wishlists; historical order reviews keep their product-name snapshots in the owner dashboard. Signed-in customers can review an order after it is marked Delivered. They submit once per order, rate each item separately, and can add one optional comment for the whole order. The review form disappears after submission and cannot be edited. Ratings appear on product cards, and each order review appears once in the owner's Reviews tab.
+
+Checkout proceeds from the cart into a full-page basket and address chooser. Customers can choose a saved address or enter a new one; saving is optional, duplicate addresses are reused, and saved addresses use the signed-in customer's account name.
 
 Development uploads are saved in `.data/product-images` and served by `server.js`. Add `.data/` to your local backups, but do not commit it to Git. For Vercel, connect a **public Vercel Blob store** to the project; product image uploads are stored there and served from their public URLs. The API rejects uploads until Blob is connected, so production images do not disappear with Vercel's temporary filesystem.
 
@@ -43,7 +45,7 @@ Every order is stored in PostgreSQL in production (or local SQLite during develo
 
 Owner access requires both a signed-in account whose email matches `BUYFARM_ADMIN_EMAIL` and a private `BUYFARM_ADMIN_KEY` of at least 32 random bytes. The key is entered in the dashboard and stays in the current browser tab's session storage. This second check is needed because BuyFarm account registration does not verify email ownership. Generate a key with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`. Keep it out of source control and never put it in frontend code.
 
-Order and review email alerts use Resend. Configure `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `BUYFARM_ADMIN_EMAIL` on the server. Resend requires a permitted sender; for production, use an address on a domain verified with Resend. Each new order email includes the customer name/email, items, amount, and payment choice; delivery address and phone remain in the protected dashboard. When a delivered-order review is submitted or updated, the owner email includes the product, stars, customer name/email, order reference, and comment. Reviews remain in the dashboard if Resend is unavailable. The dashboard shows whether owner email alerts are configured.
+Order and review email alerts use Resend. Configure `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, and `BUYFARM_ADMIN_EMAIL` on the server. Resend requires a permitted sender; for production, use an address on a domain verified with Resend. Each new order email includes the customer name/email, items, amount, and payment choice; delivery address and phone remain in the protected dashboard. A delivered-order review sends one owner email with the shared comment and each item's rating. Reviews remain in the dashboard if Resend is unavailable. The dashboard shows whether owner email alerts are configured.
 
 Optional SMS alerts use Twilio. Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`, and the owner's `BUYFARM_ADMIN_PHONE`. The customer gets an SMS when the owner changes order status; the owner gets an SMS for new orders and status changes. Twilio trial accounts may only message verified recipients. Without these credentials, orders still appear in the dashboard and customer order progress still updates there; the site does not claim that a text was sent.
 

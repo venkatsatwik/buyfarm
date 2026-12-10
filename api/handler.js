@@ -11,6 +11,7 @@ const SESSION_DAYS = 30;
 const storageMode = process.env.DATABASE_URL ? "postgres" : process.env.VERCEL ? "unconfigured" : "sqlite";
 let pool;
 let sqlite;
+let sqliteTransactionQueue=Promise.resolve();
 if(storageMode === "sqlite"){
   const { DatabaseSync } = require("node:sqlite");
   const databasePath=process.env.BUYFARM_DB_PATH||path.join(__dirname,"..",".data","buyfarm.sqlite");
@@ -83,6 +84,20 @@ CREATE TABLE IF NOT EXISTS product_reviews (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(user_id,product_id)
 );
 CREATE INDEX IF NOT EXISTS product_reviews_created_idx ON product_reviews(created_at DESC);
+CREATE TABLE IF NOT EXISTS order_reviews (
+  order_id UUID PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  comment TEXT NOT NULL DEFAULT '', created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS order_reviews_user_idx ON order_reviews(user_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS order_review_ratings (
+  order_id UUID NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  product_id INTEGER NOT NULL, product_name TEXT NOT NULL,
+  rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY(order_id, product_id)
+);
+CREATE INDEX IF NOT EXISTS order_review_ratings_product_idx ON order_review_ratings(product_id);
 CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS product_id_sequence (id INTEGER PRIMARY KEY CHECK(id=1), next_id INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS delivery_options (
@@ -100,6 +115,8 @@ const ensureSchema = () => schemaReady ||= (storageMode === "sqlite" ? (()=>{
   const reviewColumns=sqlite.prepare("PRAGMA table_info(product_reviews)").all().map(column=>column.name);
   if(!reviewColumns.includes("order_id"))sqlite.exec("ALTER TABLE product_reviews ADD COLUMN order_id TEXT REFERENCES orders(id) ON DELETE SET NULL");
   sqlite.exec("CREATE INDEX IF NOT EXISTS product_reviews_order_idx ON product_reviews(order_id)");
+  sqlite.exec("INSERT OR IGNORE INTO order_reviews(order_id,user_id,comment,created_at) SELECT order_id,user_id,COALESCE(group_concat(DISTINCT NULLIF(comment,'')),''),MIN(created_at) FROM product_reviews WHERE order_id IS NOT NULL GROUP BY order_id,user_id");
+  sqlite.exec("INSERT OR IGNORE INTO order_review_ratings(order_id,user_id,product_id,product_name,rating,created_at) SELECT r.order_id,r.user_id,r.product_id,COALESCE(p.name,''),r.rating,MIN(r.created_at) FROM product_reviews r LEFT JOIN products p ON p.id=r.product_id WHERE r.order_id IS NOT NULL GROUP BY r.order_id,r.user_id,r.product_id,p.name,r.rating");
   sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_idx ON users (google_sub) WHERE google_sub IS NOT NULL");
   return Promise.resolve();
 })() : pool.query(schemaSql).then(()=>pool.query("ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT")).then(()=>pool.query("CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub_idx ON users (google_sub) WHERE google_sub IS NOT NULL")).then(async()=>{
@@ -110,6 +127,8 @@ const ensureSchema = () => schemaReady ||= (storageMode === "sqlite" ? (()=>{
   await pool.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS image TEXT");
   await pool.query("ALTER TABLE product_reviews ADD COLUMN IF NOT EXISTS order_id UUID REFERENCES orders(id) ON DELETE SET NULL");
   await pool.query("CREATE INDEX IF NOT EXISTS product_reviews_order_idx ON product_reviews(order_id)");
+  await pool.query("INSERT INTO order_reviews(order_id,user_id,comment,created_at) SELECT order_id,user_id,COALESCE(string_agg(DISTINCT NULLIF(comment,''),' · '),''),MIN(created_at) FROM product_reviews WHERE order_id IS NOT NULL GROUP BY order_id,user_id ON CONFLICT(order_id) DO NOTHING");
+  await pool.query("INSERT INTO order_review_ratings(order_id,user_id,product_id,product_name,rating,created_at) SELECT r.order_id,r.user_id,r.product_id,COALESCE(p.name,''),r.rating,MIN(r.created_at) FROM product_reviews r LEFT JOIN products p ON p.id=r.product_id WHERE r.order_id IS NOT NULL GROUP BY r.order_id,r.user_id,r.product_id,p.name,r.rating ON CONFLICT(order_id,product_id) DO NOTHING");
 })).then(async()=>{
   const seeded=await pool.query("SELECT value FROM app_settings WHERE key='default-catalog-seeded'");
   if(!seeded.rows.length){
@@ -209,6 +228,21 @@ function clearSessionCookie(req, res) {
 function tokenHash(token) { return crypto.createHash("sha256").update(token).digest("hex"); }
 function emailValid(email) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254; }
 function decodeJson(value) { if(typeof value!=="string")return value;try{return JSON.parse(value);}catch{return value;} }
+async function inTransaction(work) {
+  if(storageMode==="sqlite"){
+    const previous=sqliteTransactionQueue;
+    let release;
+    sqliteTransactionQueue=new Promise(resolve=>{release=resolve;});
+    await previous;
+    try{sqlite.exec("BEGIN IMMEDIATE");const result=await work(pool);sqlite.exec("COMMIT");return result;}
+    catch(error){try{sqlite.exec("ROLLBACK");}catch{}throw error;}
+    finally{release();}
+  }
+  const client=await pool.connect();
+  try{await client.query("BEGIN");const result=await work(client);await client.query("COMMIT");return result;}
+  catch(error){await client.query("ROLLBACK").catch(()=>{});throw error;}
+  finally{client.release();}
+}
 const orderStatuses = new Set(["Placed","Confirmed","Preparing","Out for delivery","Delivered","Cancelled"]);
 function adminEmailConfigured() { return emailValid(String(process.env.BUYFARM_ADMIN_EMAIL || "")); }
 function adminKeyConfigured() { return /^[A-Za-z0-9_-]{43,}$/.test(String(process.env.BUYFARM_ADMIN_KEY || "")); }
@@ -230,15 +264,20 @@ async function sendOrderNotification(order,user) {
     if(!response.ok)console.warn("BuyFarm order email was not accepted by Resend (HTTP",response.status+").");
   } catch { console.warn("BuyFarm order email could not be delivered; the order remains saved in the owner dashboard."); }
 }
-async function sendReviewNotification(review,product,user,order) {
+async function sendOrderReviewNotification(review,ratings,user,order) {
   if(!process.env.RESEND_API_KEY||!process.env.RESEND_FROM_EMAIL||!adminEmailConfigured())return;
-  const rating=Number(review.rating)||0,stars="★".repeat(rating)+"☆".repeat(5-rating);
-  const orderRef=String(order?.id||"").slice(0,8).toUpperCase();
-  const html=`<div style="font-family:Arial,sans-serif;color:#183e28;max-width:600px;margin:auto"><p style="color:#2d7a4b;font-weight:bold;letter-spacing:.12em">BUYFARM · CUSTOMER REVIEW</p><h1 style="font-size:24px">${escapeHtml(product.name)}</h1><p style="font-size:22px;color:#b47a1b">${stars}</p><p>${escapeHtml(user.full_name)} (${escapeHtml(user.email)}) left a ${rating}-star rating.</p><p>Verified delivered order ${escapeHtml(orderRef)}.</p>${review.comment?`<blockquote style="margin:16px 0;padding:14px 18px;border-left:3px solid #83b887;background:#f3f8f1">${escapeHtml(review.comment)}</blockquote>`:"<p>No written comment was added.</p>"}<p>Open the BuyFarm owner dashboard to review customer feedback.</p></div>`;
+  const orderRef=String(order.id).slice(0,8).toUpperCase();
+  const ratingRows=ratings.map(item=>{
+    const rating=Number(item.rating)||0,stars="★".repeat(rating)+"☆".repeat(5-rating);
+    return `<li style="margin:8px 0"><strong>${escapeHtml(item.product_name)}</strong> · <span style="color:#b47a1b">${stars}</span> · ${rating}/5</li>`;
+  }).join("");
+  const comment=String(review.comment||"").trim();
+  const commentBlock=comment?`<blockquote style="margin:16px 0;padding:14px 18px;border-left:3px solid #83b887;background:#f3f8f1">${escapeHtml(comment)}</blockquote>`:"<p>No written comment was added.</p>";
+  const html=`<div style="font-family:Arial,sans-serif;color:#183e28;max-width:600px;margin:auto"><p style="color:#2d7a4b;font-weight:bold;letter-spacing:.12em">BUYFARM · ORDER REVIEW</p><h1 style="font-size:24px">Review for delivered order ${escapeHtml(orderRef)}</h1><p>${escapeHtml(user.full_name)} (${escapeHtml(user.email)}) rated these items:</p><ul>${ratingRows}</ul><h2>Customer comment</h2>${commentBlock}<p>Open the BuyFarm owner dashboard to review customer feedback.</p></div>`;
   try{
-    const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:`Bearer ${process.env.RESEND_API_KEY}`,"Content-Type":"application/json"},body:JSON.stringify({from:process.env.RESEND_FROM_EMAIL,to:[process.env.BUYFARM_ADMIN_EMAIL],subject:`BuyFarm review · ${product.name} · ${rating}/5`,html}),signal:AbortSignal.timeout(5000)});
-    if(!response.ok)console.warn("BuyFarm review email was not accepted by Resend (HTTP",response.status+").");
-  }catch{console.warn("BuyFarm review email could not be delivered; the review remains in the owner dashboard.");}
+    const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{Authorization:`Bearer ${process.env.RESEND_API_KEY}`,"Content-Type":"application/json"},body:JSON.stringify({from:process.env.RESEND_FROM_EMAIL,to:[process.env.BUYFARM_ADMIN_EMAIL],subject:`BuyFarm order review · ${orderRef} · ${ratings.length} item${ratings.length===1?"":"s"}`,html}),signal:AbortSignal.timeout(5000)});
+    if(!response.ok)console.warn("BuyFarm order review email was not accepted by Resend (HTTP",response.status+").");
+  }catch{console.warn("BuyFarm order review email could not be delivered; the review remains saved in the owner dashboard.");}
 }
 
 function smsPhone(value) {
@@ -286,7 +325,7 @@ function setGoogleStateCookie(req,res,value) { res.setHeader("Set-Cookie",`${goo
 function clearGoogleStateCookie(req) { const secure=process.env.NODE_ENV==="production"||req.headers["x-forwarded-proto"]==="https";return `${googleStateCookie}=; Path=/api/handler; HttpOnly; SameSite=Lax; Max-Age=0${secure?"; Secure":""}`; }
 function sameSecret(a,b) { const left=Buffer.from(String(a||"")),right=Buffer.from(String(b||""));return left.length===right.length&&left.length>0&&crypto.timingSafeEqual(left,right); }
 function safeOauthReturn(value) {
-  const allowed=new Set(["index.html","products.html","productsfruits.html","productsgrains.html","productsvegetables.html","buyonline.html","payment.html","orders.html","account.html","wishlist.html","admin.html"]);
+  const allowed=new Set(["index.html","products.html","productsfruits.html","productsgrains.html","productsvegetables.html","cart.html","orders.html","account.html","wishlist.html","admin.html"]);
   const page=String(value||"").replace(/^\/+/,"").split(/[?#]/)[0];
   return allowed.has(page)?page:"account.html";
 }
@@ -416,7 +455,7 @@ async function route(req, res) {
     }
 
     if(path==="/api/products"&&method==="GET"){
-      const result=await pool.query("SELECT p.id,p.name,p.category,p.unit,p.color,p.image,p.price,p.featured,p.active,COALESCE(AVG(r.rating),0) AS rating,COUNT(r.id) AS review_count FROM products p LEFT JOIN product_reviews r ON r.product_id=p.id GROUP BY p.id ORDER BY p.id");
+      const result=await pool.query("SELECT p.id,p.name,p.category,p.unit,p.color,p.image,p.price,p.featured,p.active,COALESCE(r.rating,0) AS rating,COALESCE(r.review_count,0) AS review_count FROM products p LEFT JOIN (SELECT product_id,AVG(rating) AS rating,COUNT(*) AS review_count FROM (SELECT product_id,rating FROM product_reviews WHERE order_id IS NULL UNION ALL SELECT product_id,rating FROM order_review_ratings) all_ratings GROUP BY product_id) r ON r.product_id=p.id ORDER BY p.id");
       return send(res,200,{products:result.rows.map(productRecord)});
     }
     if(path==="/api/delivery-options"&&method==="GET"){
@@ -503,16 +542,35 @@ async function route(req, res) {
       if(!orderResult.rows.length)return send(res,404,{error:"That order could not be found in your account."});
       const order=orderResult.rows[0];
       if(order.status!=="Delivered")return send(res,409,{error:"You can review this order after it has been marked delivered."});
-      const input=await body(req),id=Number(input.productId),rating=Number(input.rating),comment=String(input.comment||"").trim();
-      if(!Number.isInteger(rating)||rating<1||rating>5||comment.length>1000)return send(res,400,{error:"Choose a 1–5 star rating and keep your review under 1,000 characters."});
-      const orderItems=decodeJson(order.items),purchased=Array.isArray(orderItems)&&orderItems.some(item=>Number(item.id)===id);
-      if(!Number.isSafeInteger(id)||id<1||!purchased)return send(res,403,{error:"You can only review products included in this delivered order."});
-      const productResult=await pool.query("SELECT id,name FROM products WHERE id=$1",[id]);
-      if(!productResult.rows.length)return send(res,404,{error:"This product is no longer available for review."});
-      const saved=await pool.query("INSERT INTO product_reviews(id,product_id,user_id,rating,comment,order_id) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id,product_id) DO UPDATE SET rating=excluded.rating,comment=excluded.comment,order_id=excluded.order_id,created_at=now() RETURNING id,product_id,rating,comment,order_id,created_at",[crypto.randomUUID(),id,user.id,rating,comment,order.id]);
-      const aggregate=await pool.query("SELECT COALESCE(AVG(rating),0) AS rating,COUNT(*) AS review_count FROM product_reviews WHERE product_id=$1",[id]);
-      await sendReviewNotification(saved.rows[0],productResult.rows[0],user,order);
-      return send(res,201,{review:saved.rows[0],rating:Number(aggregate.rows[0].rating||0),reviewCount:Number(aggregate.rows[0].review_count||0)});
+      const alreadyReviewed=await pool.query("SELECT order_id FROM order_reviews WHERE order_id=$1 AND user_id=$2",[order.id,user.id]);
+      if(alreadyReviewed.rows.length)return send(res,409,{error:"You have already reviewed this delivered order."});
+      const input=await body(req),comment=String(input.comment||"").trim(),orderItems=decodeJson(order.items);
+      if(comment.length>1000)return send(res,400,{error:"Keep your order review under 1,000 characters."});
+      const purchased=new Map((Array.isArray(orderItems)?orderItems:[]).map(item=>[Number(item.id),String(item.name||"Product")]));
+      if(!Array.isArray(input.ratings)||input.ratings.length!==purchased.size)return send(res,400,{error:"Choose a 1–5 star rating for every item in this order."});
+      const ratingByProduct=new Map();
+      for(const entry of input.ratings){
+        const id=Number(entry.productId),rating=Number(entry.rating);
+        if(!Number.isSafeInteger(id)||!purchased.has(id))return send(res,403,{error:"You can only rate products included in this delivered order."});
+        if(!Number.isInteger(rating)||rating<1||rating>5)return send(res,400,{error:"Choose a 1–5 star rating for every item in this order."});
+        if(ratingByProduct.has(id))return send(res,400,{error:"Rate each item in this order once."});
+        ratingByProduct.set(id,rating);
+      }
+      if(ratingByProduct.size!==purchased.size)return send(res,400,{error:"Choose a rating for every item in this order."});
+      const ratingRows=[...ratingByProduct].map(([product_id,rating])=>({product_id,product_name:purchased.get(product_id),rating}));
+      const saved=await inTransaction(async transaction=>{
+        const inserted=await transaction.query("INSERT INTO order_reviews(order_id,user_id,comment) VALUES($1,$2,$3) ON CONFLICT(order_id) DO NOTHING RETURNING order_id,comment,created_at",[order.id,user.id,comment]);
+        if(!inserted.rows.length)return null;
+        for(const rating of ratingRows)await transaction.query("INSERT INTO order_review_ratings(order_id,user_id,product_id,product_name,rating) VALUES($1,$2,$3,$4,$5)",[order.id,user.id,rating.product_id,rating.product_name,rating.rating]);
+        return inserted.rows[0];
+      });
+      if(!saved)return send(res,409,{error:"You have already reviewed this delivered order."});
+      const products=await Promise.all(ratingRows.map(async item=>{
+        const aggregate=await pool.query("SELECT COALESCE(AVG(rating),0) AS rating,COUNT(*) AS review_count FROM (SELECT product_id,rating FROM product_reviews WHERE order_id IS NULL UNION ALL SELECT product_id,rating FROM order_review_ratings) all_ratings WHERE product_id=$1",[item.product_id]);
+        return {id:item.product_id,rating:Number(aggregate.rows[0].rating||0),reviewCount:Number(aggregate.rows[0].review_count||0)};
+      }));
+      await sendOrderReviewNotification(saved,ratingRows,user,order);
+      return send(res,201,{review:saved,ratings:ratingRows,products});
     }
     const legacyReviewMatch=path.match(/^\/api\/products\/(\d{1,10})\/reviews$/);
     if(legacyReviewMatch&&method==="POST")return send(res,409,{error:"Reviews are available from My orders after delivery is complete."});
@@ -546,7 +604,7 @@ async function route(req, res) {
       if(!adminEmailConfigured()||!adminKeyConfigured())return send(res,503,{error:"Owner access is not configured. Set BUYFARM_ADMIN_EMAIL and a 32-byte BUYFARM_ADMIN_KEY."});
       if(!ownerEmailMatches(user)||!adminKeyMatches(req))return send(res,403,{error:"This account does not have owner access."});
       if(path==="/api/admin/products"&&method==="GET"){
-        const result=await pool.query("SELECT p.id,p.name,p.category,p.unit,p.color,p.image,p.price,p.featured,p.active,COALESCE(AVG(r.rating),0) AS rating,COUNT(r.id) AS review_count FROM products p LEFT JOIN product_reviews r ON r.product_id=p.id GROUP BY p.id ORDER BY p.id");
+        const result=await pool.query("SELECT p.id,p.name,p.category,p.unit,p.color,p.image,p.price,p.featured,p.active,COALESCE(r.rating,0) AS rating,COALESCE(r.review_count,0) AS review_count FROM products p LEFT JOIN (SELECT product_id,AVG(rating) AS rating,COUNT(*) AS review_count FROM (SELECT product_id,rating FROM product_reviews WHERE order_id IS NULL UNION ALL SELECT product_id,rating FROM order_review_ratings) all_ratings GROUP BY product_id) r ON r.product_id=p.id ORDER BY p.id");
         return send(res,200,{products:result.rows.map(productRecord)});
       }
       if(path==="/api/admin/products"&&method==="POST"){
@@ -563,8 +621,15 @@ async function route(req, res) {
         }catch(error){await deleteProductImage(image).catch(()=>{});if(error.code==="23505"||error.errcode===2067)return send(res,409,{error:"Another product was added at the same time. Refresh the catalogue and try again."});throw error;}
       }
       if(path==="/api/admin/reviews"&&method==="GET"){
-        const result=await pool.query("SELECT r.id,r.product_id,r.user_id,r.rating,r.comment,r.order_id,r.created_at,o.created_at AS order_created_at,p.name AS product_name,u.full_name AS customer_name,u.email AS customer_email FROM product_reviews r JOIN products p ON p.id=r.product_id JOIN users u ON u.id=r.user_id LEFT JOIN orders o ON o.id=r.order_id ORDER BY r.created_at DESC");
-        return send(res,200,{reviews:result.rows});
+        const [orderReviews,ratingRows,legacyReviews]=await Promise.all([
+          pool.query("SELECT r.order_id,r.user_id,r.comment,r.created_at,o.created_at AS order_created_at,u.full_name AS customer_name,u.email AS customer_email FROM order_reviews r JOIN orders o ON o.id=r.order_id JOIN users u ON u.id=r.user_id ORDER BY r.created_at DESC"),
+          pool.query("SELECT order_id,product_id,product_name,rating FROM order_review_ratings ORDER BY created_at"),
+          pool.query("SELECT r.id,r.product_id,r.user_id,r.rating,r.comment,r.order_id,r.created_at,o.created_at AS order_created_at,p.name AS product_name,u.full_name AS customer_name,u.email AS customer_email FROM product_reviews r JOIN users u ON u.id=r.user_id LEFT JOIN products p ON p.id=r.product_id LEFT JOIN orders o ON o.id=r.order_id WHERE r.order_id IS NULL ORDER BY r.created_at DESC")
+        ]);
+        const ratingsByOrder=new Map();
+        for(const rating of ratingRows.rows){const list=ratingsByOrder.get(rating.order_id)||[];list.push(rating);ratingsByOrder.set(rating.order_id,list);}
+        const reviews=[...orderReviews.rows.map(review=>({...review,ratings:ratingsByOrder.get(review.order_id)||[]})),...legacyReviews.rows.map(review=>({...review,ratings:[{product_id:review.product_id,product_name:review.product_name||"Deleted product",rating:review.rating}]}))].sort((a,b)=>new Date(b.created_at)-new Date(a.created_at));
+        return send(res,200,{reviews});
       }
       const match=path.match(/^\/api\/admin\/products\/(\d{1,10})$/);
       if(match&&method==="PATCH"){
@@ -623,8 +688,20 @@ async function route(req, res) {
     if (path === "/api/addresses" && method === "POST") {
       const input = await body(req);
       if (!validAddress(input)) return send(res, 400, { error: "Check the name, 10-digit phone, address, and 6-digit pincode." });
-      const result = await pool.query("INSERT INTO addresses(user_id,label,full_name,phone,address,pincode) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,label,full_name AS name,phone,address,pincode", [user.id,String(input.label || "Home").slice(0,40),String(input.fullName || input.name).trim(),String(input.phone).replace(/\D/g,""),String(input.address).trim(),String(input.pincode)]);
-      return send(res, 201, { address: result.rows[0] });
+      const label=String(input.label||"Home").trim().slice(0,40)||"Home",phone=String(input.phone).replace(/\D/g,""),addressText=String(input.address).trim().replace(/\s+/g," "),pincode=String(input.pincode).trim();
+      const normalize=value=>String(value||"").trim().replace(/\s+/g," ").toLocaleLowerCase("en-IN");
+      const saved=await inTransaction(async transaction=>{
+        if(storageMode==="postgres")await transaction.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[user.id]);
+        const existing=await transaction.query("SELECT id,address,pincode FROM addresses WHERE user_id=$1 ORDER BY created_at DESC",[user.id]);
+        const duplicate=existing.rows.find(address=>normalize(address.address)===normalize(addressText)&&String(address.pincode).trim()===pincode);
+        if(duplicate){
+          const result=await transaction.query("UPDATE addresses SET full_name=$1,phone=$2,label=$3 WHERE id=$4 AND user_id=$5 RETURNING id,label,full_name AS name,phone,address,pincode",[user.full_name,phone,label,duplicate.id,user.id]);
+          return {address:result.rows[0],alreadySaved:true};
+        }
+        const result=await transaction.query("INSERT INTO addresses(user_id,label,full_name,phone,address,pincode) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,label,full_name AS name,phone,address,pincode",[user.id,label,user.full_name,phone,addressText,pincode]);
+        return {address:result.rows[0],alreadySaved:false};
+      });
+      return send(res,saved.alreadySaved?200:201,saved);
     }
     if (path.startsWith("/api/addresses/") && method === "DELETE") {
       const id = path.split("/").pop();
@@ -635,8 +712,14 @@ async function route(req, res) {
     if (path === "/api/orders" && method === "GET") {
       const result = await pool.query("SELECT id,items,total,payment_method,status,delivery,created_at FROM orders WHERE user_id=$1 ORDER BY created_at DESC LIMIT 100", [user.id]);
       const orders=result.rows.map(order=>({...order,items:decodeJson(order.items),delivery:decodeJson(order.delivery)}));
-      const reviewResult=await pool.query("SELECT product_id,rating,comment,order_id,created_at FROM product_reviews WHERE user_id=$1 ORDER BY created_at DESC",[user.id]);
-      return send(res, 200, { orders,reviews:reviewResult.rows });
+      const [reviewResult,ratingResult]=await Promise.all([
+        pool.query("SELECT order_id,comment,created_at FROM order_reviews WHERE user_id=$1 ORDER BY created_at DESC",[user.id]),
+        pool.query("SELECT order_id,product_id,rating FROM order_review_ratings WHERE user_id=$1 ORDER BY created_at",[user.id])
+      ]);
+      const ratingsByOrder=new Map();
+      for(const rating of ratingResult.rows){const list=ratingsByOrder.get(rating.order_id)||[];list.push(rating);ratingsByOrder.set(rating.order_id,list);}
+      const reviews=reviewResult.rows.map(review=>({...review,ratings:ratingsByOrder.get(review.order_id)||[]}));
+      return send(res, 200, { orders,reviews });
     }
     if (path === "/api/orders" && method === "POST") {
       const input = await body(req);
@@ -649,7 +732,9 @@ async function route(req, res) {
       for (const entry of input.items) {
         const id = Number(entry.id), quantity = Number(entry.quantity);
         if (!Number.isInteger(id)||id<1||!Number.isInteger(quantity) || quantity < 1 || quantity > 50) return send(res, 400, { error: "One or more cart items are invalid." });
-        quantities.set(id, (quantities.get(id) || 0) + quantity);
+        const combinedQuantity=(quantities.get(id)||0)+quantity;
+        if(combinedQuantity>50)return send(res,400,{error:"You can order up to 50 units of each product."});
+        quantities.set(id,combinedQuantity);
       }
       const priced=new Map();
       for(const id of quantities.keys()){

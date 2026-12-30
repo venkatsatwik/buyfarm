@@ -25,16 +25,11 @@
       <aside class="full-cart-summary">
         <span class="eyebrow">Order summary</span><h2>Almost at your door</h2>
         <div class="cart-summary-line"><span>Items subtotal</span><strong id="cartPageSubtotal">₹0</strong></div>
-        <div class="cart-summary-line"><span>Delivery</span><strong id="cartPageDeliveryFee">Choose address</strong></div>
+        <div class="cart-summary-line"><span>Delivery</span><strong id="cartPageDeliveryFee">Free</strong></div>
         <div class="cart-summary-line cart-summary-total"><span>Total</span><strong id="cartPageTotal">₹0</strong></div>
         <p class="payment-demo-note">Cash on delivery. You pay your delivery partner when the order arrives.</p>
-        <button class="button primary full cart-proceed-button" id="cartProceedButton" type="button">Proceed to checkout <span>→</span></button>
-        <section class="cart-checkout-details" id="cartCheckoutDetails" hidden>
-          <div class="chosen-address-card"><div><span class="eyebrow">Delivering to</span><strong id="chosenAddressName"></strong><p id="chosenAddressText"></p><small id="chosenAddressPhone"></small></div><button class="text-link" id="changeAddressButton" type="button">Change</button></div>
-          <fieldset class="cart-delivery-options"><legend>Delivery speed</legend>
-            <label class="delivery-option" data-cart-option="standard"><input type="radio" name="cartSpeed" value="standard" checked><span><strong>Standard</strong><small data-cart-option-detail="standard">Free · 3–5 days</small></span></label>
-            <label class="delivery-option" data-cart-option="express"><input type="radio" name="cartSpeed" value="express"><span><strong>Express</strong><small data-cart-option-detail="express">₹29 · 1–2 days</small></span></label>
-          </fieldset>
+        <section class="cart-checkout-details" id="cartCheckoutDetails">
+          <div class="chosen-address-card"><div><span class="eyebrow">Delivering to</span><strong id="chosenAddressName">Choose an address</strong><p id="chosenAddressText">Select a saved address or add a new one.</p><small id="chosenAddressPhone"></small></div><button class="text-link" id="changeAddressButton" type="button">Choose</button></div>
           <div class="cart-cod-choice"><span class="payment-choice-icon">₹</span><span><strong>Cash on delivery</strong><small>Pay when your basket arrives.</small></span><span class="cart-cod-check" aria-label="Selected">✓</span></div>
           <button class="button primary full" id="cartPlaceOrder" type="button">Place my order <span>→</span></button>
           <p class="cart-checkout-note">Your address is used for this delivery. We only save it for next time if you choose that below.</p>

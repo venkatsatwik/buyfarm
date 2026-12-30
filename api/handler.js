@@ -131,15 +131,21 @@ const ensureSchema = () => schemaReady ||= (storageMode === "sqlite" ? (()=>{
   await pool.query("INSERT INTO order_review_ratings(order_id,user_id,product_id,product_name,rating,created_at) SELECT r.order_id,r.user_id,r.product_id,COALESCE(p.name,''),r.rating,MIN(r.created_at) FROM product_reviews r LEFT JOIN products p ON p.id=r.product_id WHERE r.order_id IS NOT NULL GROUP BY r.order_id,r.user_id,r.product_id,p.name,r.rating ON CONFLICT(order_id,product_id) DO NOTHING");
 })).then(async()=>{
   await pool.query("INSERT INTO app_settings(key,value) VALUES('store-accepting-orders','1') ON CONFLICT(key) DO NOTHING");
-  const seeded=await pool.query("SELECT value FROM app_settings WHERE key='default-catalog-seeded'");
-  if(!seeded.rows.length){
-    for(const [id,product] of catalog)await pool.query("INSERT INTO products(id,name,category,unit,color,price,featured,active) VALUES($1,$2,$3,$4,$5,$6,$7,1) ON CONFLICT(id) DO UPDATE SET name=CASE WHEN products.name='' THEN excluded.name ELSE products.name END,category=CASE WHEN products.category='Other' THEN excluded.category ELSE products.category END,unit=CASE WHEN products.unit='each' THEN excluded.unit ELSE products.unit END,color=CASE WHEN products.color='#78a66c' THEN excluded.color ELSE products.color END",[id,product.name,product.category,product.unit,product.color,product.price,[3,9,13,15].includes(id)?1:0]);
-    await pool.query("INSERT INTO app_settings(key,value) VALUES('default-catalog-seeded','1') ON CONFLICT(key) DO NOTHING");
+  const migrated=await pool.query("SELECT value FROM app_settings WHERE key='pickle-categories-v1'");
+  if(!migrated.rows.length){
+    for(const [id,product] of catalog){
+      // Keep existing records and order snapshots. Hide only the original demo items.
+      await pool.query("UPDATE products SET name=$1,category=$2,unit=$3,color=$4,active=0 WHERE id=$5 AND name=''",[product.name,product.category,product.unit,product.color,id]);
+      await pool.query("UPDATE products SET active=0 WHERE id=$1 AND name=$2 AND category=$3 AND (image IS NULL OR image='')",[id,product.name,product.category]);
+    }
+    // Old produce is not a pickle or snack. Preserve it in the owner catalogue
+    // as inactive until the owner replaces or recategorizes it.
+    for(const [oldName,newName] of [["Vegetables","Veg Pickles"],["Fruits","Non-Veg Pickles"],["Grains","Snacks"]])
+      await pool.query("UPDATE products SET category=$1,active=0 WHERE category=$2",[newName,oldName]);
+    await pool.query("INSERT INTO app_settings(key,value) VALUES('pickle-categories-v1','1') ON CONFLICT(key) DO NOTHING");
   }
   const productSequence=await pool.query("SELECT COALESCE(MAX(id),0)+1 AS next_id FROM products");
   await pool.query("INSERT INTO product_id_sequence(id,next_id) VALUES(1,$1) ON CONFLICT(id) DO NOTHING",[Number(productSequence.rows[0].next_id)]);
-  await pool.query("INSERT INTO delivery_options(id,fee,eta,enabled) VALUES('standard',0,'3–5 days',1) ON CONFLICT(id) DO NOTHING");
-  await pool.query("INSERT INTO delivery_options(id,fee,eta,enabled) VALUES('express',29,'1–2 days',1) ON CONFLICT(id) DO NOTHING");
   await pool.query("DELETE FROM sessions WHERE expires_at < now()");
 }).catch(error => { schemaReady = null; throw error; });
 
@@ -326,7 +332,7 @@ function setGoogleStateCookie(req,res,value) { res.setHeader("Set-Cookie",`${goo
 function clearGoogleStateCookie(req) { const secure=process.env.NODE_ENV==="production"||req.headers["x-forwarded-proto"]==="https";return `${googleStateCookie}=; Path=/api/handler; HttpOnly; SameSite=Lax; Max-Age=0${secure?"; Secure":""}`; }
 function sameSecret(a,b) { const left=Buffer.from(String(a||"")),right=Buffer.from(String(b||""));return left.length===right.length&&left.length>0&&crypto.timingSafeEqual(left,right); }
 function safeOauthReturn(value) {
-  const allowed=new Set(["index.html","products.html","productsfruits.html","productsgrains.html","productsvegetables.html","cart.html","orders.html","account.html","wishlist.html","admin.html"]);
+  const allowed=new Set(["index.html","products.html","productsvegpickles.html","productsnonvegpickles.html","productssnacks.html","productsfruits.html","productsgrains.html","productsvegetables.html","cart.html","orders.html","account.html","wishlist.html","admin.html"]);
   const page=String(value||"").replace(/^\/+/,"").split(/[?#]/)[0];
   return allowed.has(page)?page:"account.html";
 }
@@ -456,16 +462,12 @@ async function route(req, res) {
     }
 
     if(path==="/api/products"&&method==="GET"){
-      const result=await pool.query("SELECT p.id,p.name,p.category,p.unit,p.color,p.image,p.price,p.featured,p.active,COALESCE(r.rating,0) AS rating,COALESCE(r.review_count,0) AS review_count FROM products p LEFT JOIN (SELECT product_id,AVG(rating) AS rating,COUNT(*) AS review_count FROM (SELECT product_id,rating FROM product_reviews WHERE order_id IS NULL UNION ALL SELECT product_id,rating FROM order_review_ratings) all_ratings GROUP BY product_id) r ON r.product_id=p.id ORDER BY p.id");
+      const result=await pool.query("SELECT p.id,p.name,p.category,p.unit,p.color,p.image,p.price,p.featured,p.active,COALESCE(r.rating,0) AS rating,COALESCE(r.review_count,0) AS review_count FROM products p LEFT JOIN (SELECT product_id,AVG(rating) AS rating,COUNT(*) AS review_count FROM (SELECT product_id,rating FROM product_reviews WHERE order_id IS NULL UNION ALL SELECT product_id,rating FROM order_review_ratings) all_ratings GROUP BY product_id) r ON r.product_id=p.id WHERE p.active=1 ORDER BY p.id");
       return send(res,200,{products:result.rows.map(productRecord)});
     }
     if(path==="/api/store-status"&&method==="GET"){
       const result=await pool.query("SELECT value FROM app_settings WHERE key='store-accepting-orders'");
       return send(res,200,{acceptingOrders:result.rows[0]?.value!=="0"});
-    }
-    if(path==="/api/delivery-options"&&method==="GET"){
-      const result=await pool.query("SELECT id,fee,eta,enabled FROM delivery_options ORDER BY CASE id WHEN 'standard' THEN 0 ELSE 1 END");
-      return send(res,200,{options:result.rows.map(row=>({id:row.id,label:row.id==="standard"?"Standard":"Express",fee:Number(row.fee),eta:row.eta,enabled:Boolean(Number(row.enabled))}))});
     }
     if(path==="/api/location/reverse"&&method==="POST"){
       if(!await currentUser(req))return send(res,401,{error:"Sign in before using address lookup."});
@@ -613,7 +615,7 @@ async function route(req, res) {
         return send(res,200,{products:result.rows.map(productRecord)});
       }
       if(path==="/api/admin/products"&&method==="POST"){
-        const input=await body(req,4*1024*1024),name=String(input.name||"").trim(),category=String(input.category||"Other"),unit=String(input.unit||"").trim(),price=Number(input.price),allowedCategories=new Set(["Fruits","Vegetables","Grains","Other"]);
+        const input=await body(req,4*1024*1024),name=String(input.name||"").trim(),category=String(input.category||""),unit=String(input.unit||"").trim(),price=Number(input.price),allowedCategories=new Set(["Veg Pickles","Non-Veg Pickles","Snacks"]);
         if(name.length<2||name.length>80||!allowedCategories.has(category)||unit.length<1||unit.length>30||!Number.isInteger(price)||price<0||price>1000000)return send(res,400,{error:"Enter a product name, category, unit and whole-number price from ₹0 to ₹10,00,000."});
         if(!input.imageData)return send(res,400,{error:"A cover image is required for every new product."});
         let image;
@@ -639,8 +641,9 @@ async function route(req, res) {
       const match=path.match(/^\/api\/admin\/products\/(\d{1,10})$/);
       if(match&&method==="PATCH"){
         const id=Number(match[1]),input=await body(req),price=Number(input.price),featured=Boolean(input.featured),active=Boolean(input.active);
+        if(input.category!==undefined&&!['Veg Pickles','Non-Veg Pickles','Snacks'].includes(input.category))return send(res,400,{error:"Choose a valid product category."});
         if(!Number.isInteger(price)||price<0||price>1000000)return send(res,400,{error:"Enter a whole-number price from ₹0 to ₹10,00,000."});
-        const result=await pool.query("UPDATE products SET price=$1,featured=$2,active=$3 WHERE id=$4 RETURNING id,name,category,unit,color,image,price,featured,active",[price,featured?1:0,active?1:0,id]);
+        const result=await pool.query("UPDATE products SET price=$1,featured=$2,active=$3,category=COALESCE($5,category) WHERE id=$4 RETURNING id,name,category,unit,color,image,price,featured,active",[price,featured?1:0,active?1:0,id,input.category??null]);
         const row=result.rows[0];
         if(!row)return send(res,404,{error:"That product could not be found."});
         return send(res,200,{product:productRecord(row)});
@@ -652,23 +655,6 @@ async function route(req, res) {
         await pool.query("DELETE FROM products WHERE id=$1",[Number(match[1])]);
         await deleteProductImage(existing.rows[0].image);
         return send(res,200,{ok:true});
-      }
-    }
-
-    if(path==="/api/admin/delivery-options"||path.startsWith("/api/admin/delivery-options/")){
-      if(!adminEmailConfigured()||!adminKeyConfigured())return send(res,503,{error:"Owner access is not configured. Set BUYFARM_ADMIN_EMAIL and a 32-byte BUYFARM_ADMIN_KEY."});
-      if(!ownerEmailMatches(user)||!adminKeyMatches(req))return send(res,403,{error:"This account does not have owner access."});
-      if(path==="/api/admin/delivery-options"&&method==="GET"){
-        const result=await pool.query("SELECT id,fee,eta,enabled FROM delivery_options ORDER BY CASE id WHEN 'standard' THEN 0 ELSE 1 END");
-        return send(res,200,{options:result.rows.map(row=>({id:row.id,label:row.id==="standard"?"Standard":"Express",fee:Number(row.fee),eta:row.eta,enabled:Boolean(Number(row.enabled))}))});
-      }
-      const match=path.match(/^\/api\/admin\/delivery-options\/(standard|express)$/);
-      if(match&&method==="PATCH"){
-        const input=await body(req),fee=Number(input.fee),eta=String(input.eta||"").trim(),enabled=Boolean(input.enabled);
-        if(!Number.isInteger(fee)||fee<0||fee>100000||eta.length<2||eta.length>60)return send(res,400,{error:"Enter a whole-number fee and a delivery estimate between 2 and 60 characters."});
-        const result=await pool.query("UPDATE delivery_options SET fee=$1,eta=$2,enabled=$3 WHERE id=$4 RETURNING id,fee,eta,enabled",[fee,eta,enabled?1:0,match[1]]);
-        const row=result.rows[0];
-        return send(res,200,{option:{id:row.id,label:row.id==="standard"?"Standard":"Express",fee:Number(row.fee),eta:row.eta,enabled:Boolean(Number(row.enabled))}});
       }
     }
 
@@ -768,13 +754,9 @@ async function route(req, res) {
       }
       const items = [...quantities].map(([id,quantity]) => ({ id,name:priced.get(id).name,price:Number(priced.get(id).price),quantity }));
       const subtotal = items.reduce((sum,item) => sum + item.price * item.quantity, 0);
-      const speed=String(input.delivery.speed||"standard").toLowerCase();
-      if(!["standard","express"].includes(speed))return send(res,400,{error:"Choose Standard or Express delivery."});
-      const deliveryOption=await pool.query("SELECT fee,eta,enabled FROM delivery_options WHERE id=$1",[speed]);
-      if(!deliveryOption.rows[0]||!Number(deliveryOption.rows[0].enabled))return send(res,400,{error:"That delivery option is currently unavailable. Choose the other option."});
-      const deliveryFee=Number(deliveryOption.rows[0].fee)||0;
+      const deliveryFee=0;
       const total = subtotal + deliveryFee;
-      const delivery = { name:String(input.delivery.fullName || input.delivery.name).trim(),phone:String(input.delivery.phone).replace(/\D/g,""),address:String(input.delivery.address).trim(),pincode:String(input.delivery.pincode),speed:speed==="standard"?"Standard":"Express",deliveryFee,eta:String(deliveryOption.rows[0].eta||"") };
+      const delivery = { name:String(input.delivery.fullName || input.delivery.name).trim(),phone:String(input.delivery.phone).replace(/\D/g,""),address:String(input.delivery.address).trim(),pincode:String(input.delivery.pincode),deliveryFee };
       const result = await pool.query("INSERT INTO orders(user_id,items,total,payment_method,status,delivery) VALUES($1,$2,$3,$4,'Placed',$5) RETURNING id,items,total,payment_method,status,delivery,created_at", [user.id,JSON.stringify(items),total,payment,JSON.stringify(delivery)]);
       await Promise.all([sendOrderNotification(result.rows[0],user),sendNewOrderSms(result.rows[0])]);
       return send(res, 201, { order: result.rows[0] });

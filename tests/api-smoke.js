@@ -50,10 +50,13 @@ async function request(method, url, input = {}, cookie = "", extraHeaders = {}) 
   assert.equal((await request("GET","/api/auth/providers")).data.google,false);
   const publicProducts=await request("GET","/api/products");
   assert.equal(publicProducts.status,200);
-  assert.equal(publicProducts.data.products.length,20);
-  assert.equal(publicProducts.data.products.find(product=>product.id===3).price,90);
-  const deliveryOptions=await request("GET","/api/delivery-options");
-  assert.deepEqual(deliveryOptions.data.options.map(option=>[option.id,option.fee,option.eta]),[["standard",0,"3–5 days"],["express",29,"1–2 days"]]);
+  assert.equal(publicProducts.data.products.length,0,"a fresh shop has no sample products");
+  const {DatabaseSync}=require("node:sqlite"),fixtureDb=new DatabaseSync(dbPath);
+  const insertFixture=fixtureDb.prepare("INSERT INTO products(id,name,category,unit,color,price,featured,active) VALUES(?,?,?,?,?,?,0,1)");
+  for(let id=1;id<=20;id++)insertFixture.run(id,`Test product ${id}`,"Veg Pickles","1 kg","#78a66c",id===3?90:190);
+  fixtureDb.prepare("UPDATE product_id_sequence SET next_id=21 WHERE id=1").run();fixtureDb.close();
+  const stockedProducts=await request("GET","/api/products");
+  assert.equal(stockedProducts.data.products.find(product=>product.id===3).price,90);
   const created = await request("POST", "/api/auth/register", { name:"Asha Farmer", email:"asha@example.com", password:"FreshFarm#2026" });
   assert.equal(created.status, 201);
   assert.equal(created.data.user.password_hash, undefined);
@@ -85,10 +88,11 @@ async function request(method, url, input = {}, cookie = "", extraHeaders = {}) 
   assert.equal(changedProduct.data.product.price,95);
   assert.equal(changedProduct.data.product.featured,true);
   assert.equal((await request("GET","/api/products")).data.products.find(product=>product.id===3).price,95);
-  const changedDelivery=await request("PATCH","/api/admin/delivery-options/express",{fee:39,eta:"Tomorrow",enabled:true},cookie,ownerHeaders);
-  assert.equal(changedDelivery.data.option.fee,39);
-  assert.equal((await request("GET","/api/delivery-options")).data.options.find(option=>option.id==="express").eta,"Tomorrow");
-  await request("PATCH","/api/admin/delivery-options/express",{fee:29,eta:"1–2 days",enabled:true},cookie,ownerHeaders);
+  const recategorized=await request("PATCH","/api/admin/products/3",{price:95,featured:true,active:true,category:"Non-Veg Pickles"},cookie,ownerHeaders);
+  assert.equal(recategorized.data.product.category,"Non-Veg Pickles");
+  assert.equal((await request("PATCH","/api/admin/products/3",{price:95,category:"Fruits"},cookie,ownerHeaders)).status,400);
+  assert.equal((await request("GET","/api/delivery-options",{},cookie)).status,404);
+  assert.equal((await request("PATCH","/api/admin/delivery-options/express",{fee:39},cookie,ownerHeaders)).status,404);
   const persistedCheck=spawnSync(process.execPath,["-e",`const h=require('./api/handler');const req={method:'GET',url:'/api/auth/me',headers:{cookie:process.env.SMOKE_COOKIE},async *[Symbol.asyncIterator](){}};const res={statusCode:200,headers:{},setHeader(k,v){this.headers[k]=v},end(b){this.body=b}};h(req,res).then(()=>process.stdout.write(res.body));`],{cwd:path.resolve(__dirname,".."),encoding:"utf8",env:{...process.env,SMOKE_COOKIE:cookie}});
   assert.equal(persistedCheck.status,0,persistedCheck.stderr);
   assert.equal(JSON.parse(persistedCheck.stdout).user.email,"asha@example.com");
@@ -239,7 +243,7 @@ async function request(method, url, input = {}, cookie = "", extraHeaders = {}) 
   assert.equal((await request("PATCH","/api/admin/products/3",{price:1,featured:false,active:true},otherCookie,ownerHeaders)).status,403);
   assert.equal((await request("GET","/api/orders",{},otherCookie)).data.orders.length,0);
   const imageData="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/0L8AAAAASUVORK5CYII=";
-  const newProductInput={name:"Golden Kiwis",category:"Fruits",unit:"500 g",price:199,featured:true};
+  const newProductInput={name:"Golden Kiwis",category:"Snacks",unit:"500 g",price:199,featured:true};
   assert.equal((await request("POST","/api/admin/products",newProductInput,cookie,ownerHeaders)).status,400,"a new item must require a cover image");
   assert.equal((await request("POST","/api/admin/products",{...newProductInput,imageData:"data:image/jpeg;base64,aGVsbG8="},cookie,ownerHeaders)).status,400,"image type must match its file signature");
   const createdProduct=await request("POST","/api/admin/products",{...newProductInput,imageData},cookie,ownerHeaders);
@@ -288,7 +292,7 @@ async function request(method, url, input = {}, cookie = "", extraHeaders = {}) 
   assert.match(sentEmails.at(-1).body.html,/Fresh &amp; sweet/);
   assert.match(sentEmails.at(-1).body.html,/Review for delivered order/);
   assert.match(sentEmails.at(-1).body.html,/Golden Kiwis/);
-  assert.match(sentEmails.at(-1).body.html,/Red Apples/);
+  assert.match(sentEmails.at(-1).body.html,/Test product 3/);
   assert.doesNotMatch(sentEmails.at(-1).body.html,/<script>/);
   assert.equal((await request("POST",`/api/products/${productId}/reviews`,{rating:5,comment:"Bypass"},otherCookie)).status,409,"the old product-only review route cannot bypass delivery checks");
   const customerOrders=await request("GET","/api/orders",{},otherCookie);
@@ -321,10 +325,12 @@ async function request(method, url, input = {}, cookie = "", extraHeaders = {}) 
   assert.equal(afterRestart.status,0,afterRestart.stderr);
   assert.equal(JSON.parse(afterRestart.stdout).products.some(product=>product.id===20),false,"a deleted product stays deleted after a server restart");
   legacyDbPath=path.join(os.tmpdir(),`buyfarm-legacy-${randomUUID()}.sqlite`);
-  const migrateLegacy=spawnSync(process.execPath,["-e",`const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.env.BUYFARM_DB_PATH);db.exec('CREATE TABLE products(id INTEGER PRIMARY KEY,price INTEGER NOT NULL,featured INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1);CREATE TABLE product_reviews(id TEXT PRIMARY KEY,product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,user_id TEXT NOT NULL,rating INTEGER NOT NULL,comment TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(user_id,product_id))');db.prepare('INSERT INTO products(id,price,featured,active) VALUES(1,201,0,1)').run();db.close();const h=require('./api/handler');const req={method:'GET',url:'/api/products',headers:{},async *[Symbol.asyncIterator](){}};const res={statusCode:200,setHeader(){},end(b){this.body=b}};h(req,res).then(async()=>{const check=new DatabaseSync(process.env.BUYFARM_DB_PATH),reviewColumns=check.prepare('PRAGMA table_info(product_reviews)').all().map(column=>column.name),reviewTables=check.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('order_reviews','order_review_ratings') ORDER BY name").all().map(row=>row.name);check.close();process.stdout.write(JSON.stringify({products:JSON.parse(res.body).products,reviewColumns,reviewTables}));await h.close()}).catch(e=>{console.error(e);process.exitCode=1})`],{cwd:path.resolve(__dirname,".."),encoding:"utf8",env:{...process.env,BUYFARM_DB_PATH:legacyDbPath}});
+  const migrateLegacy=spawnSync(process.execPath,["-e",`const {DatabaseSync}=require('node:sqlite');const db=new DatabaseSync(process.env.BUYFARM_DB_PATH);db.exec('CREATE TABLE products(id INTEGER PRIMARY KEY,price INTEGER NOT NULL,featured INTEGER NOT NULL DEFAULT 0,active INTEGER NOT NULL DEFAULT 1);CREATE TABLE product_reviews(id TEXT PRIMARY KEY,product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,user_id TEXT NOT NULL,rating INTEGER NOT NULL,comment TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,UNIQUE(user_id,product_id))');db.prepare('INSERT INTO products(id,price,featured,active) VALUES(1,201,0,1)').run();db.close();const h=require('./api/handler');const req={method:'GET',url:'/api/products',headers:{},async *[Symbol.asyncIterator](){}};const res={statusCode:200,setHeader(){},end(b){this.body=b}};h(req,res).then(async()=>{const check=new DatabaseSync(process.env.BUYFARM_DB_PATH),reviewColumns=check.prepare('PRAGMA table_info(product_reviews)').all().map(column=>column.name),reviewTables=check.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('order_reviews','order_review_ratings') ORDER BY name").all().map(row=>row.name);const products=check.prepare('SELECT id,name,price,category,active FROM products').all();check.close();process.stdout.write(JSON.stringify({products,reviewColumns,reviewTables}));await h.close()}).catch(e=>{console.error(e);process.exitCode=1})`],{cwd:path.resolve(__dirname,".."),encoding:"utf8",env:{...process.env,BUYFARM_DB_PATH:legacyDbPath}});
   assert.equal(migrateLegacy.status,0,migrateLegacy.stderr);
   const migrated=JSON.parse(migrateLegacy.stdout),migratedProducts=migrated.products;
-  assert.equal(migratedProducts.length,20,"existing SQLite catalog schemas migrate without losing their products");
+  assert.equal(migratedProducts.length,1,"legacy product records are preserved");
+  assert.equal(migratedProducts[0].active,0,"legacy sample products are hidden");
+  assert.equal(migratedProducts[0].category,"Snacks");
   assert.ok(migrated.reviewColumns.includes("order_id"),"existing review tables gain the delivered-order reference");
   assert.deepEqual(migrated.reviewTables,["order_review_ratings","order_reviews"],"order-level review tables are created during migration");
   assert.equal(migratedProducts.find(product=>product.id===1).price,201);
@@ -338,7 +344,9 @@ async function request(method, url, input = {}, cookie = "", extraHeaders = {}) 
   console.warn=originalWarn;
   global.fetch=originalFetch;
   assert.equal(savedWithoutEmail.status,201);
-  assert.equal(savedWithoutEmail.data.order.total,114);
+  assert.equal(savedWithoutEmail.data.order.total,190);
+  const savedDelivery=typeof savedWithoutEmail.data.order.delivery==="string"?JSON.parse(savedWithoutEmail.data.order.delivery):savedWithoutEmail.data.order.delivery;
+  assert.equal(savedDelivery.deliveryFee,0,"delivery is always free");
   assert.equal((await request("GET","/api/orders",{},cookie)).data.orders.length,2);
   const contact = await request("POST", "/api/contact", { name:"Asha Farmer",email:"asha@example.com",message:"Please tell me when oranges arrive." }, cookie);
   assert.equal(contact.status, 201);
@@ -348,7 +356,7 @@ async function request(method, url, input = {}, cookie = "", extraHeaders = {}) 
   const logout=await request("POST", "/api/auth/logout", {}, cookie);
   assert.match(logout.headers["set-cookie"],/Max-Age=0/);
   assert.equal((await request("GET", "/api/auth/me", {}, cookie)).status, 401);
-  console.log("API checks passed: auth and persistent storage, product creation and permanent deletion with cover images, ratings/reviews and owner email alerts, server-priced orders and order emails, delivery and owner access, reverse geocoding, Google OAuth, and mocked SMS.");
+  console.log("API checks passed: accounts, products, categories, checkout, store pause, reviews, notifications and owner access.");
  } finally {
   await handle.close();
   for(const suffix of ["","-wal","-shm"])try{fs.rmSync(dbPath+suffix,{force:true});}catch{}

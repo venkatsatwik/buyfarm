@@ -24,7 +24,7 @@ vercel.json          Vercel static output configuration
 - `public/wishlist.html`: saved products
 - `public/cart.html` and `public/payend.html`: full-page cart checkout and order confirmation (`buyonline.html` and `payment.html` redirect to the cart for old links)
 - `public/orders.html`: account order history
-- `public/admin.html`: separate owner dashboard for orders, products, reviews, delivery settings, and printable bills
+- `public/admin.html`: separate owner dashboard for orders, products, reviews, store availability, and printable bills
 - `public/contactus.html`: saves support messages with a reference number
 
 ## Account and data storage
@@ -37,11 +37,13 @@ Checkout proceeds from the cart into a full-page basket and address chooser. Cus
 
 Development uploads are saved in `.data/product-images` and served by `server.js`. Add `.data/` to your local backups, but do not commit it to Git. For Vercel, connect a **public Vercel Blob store** to the project; product image uploads are stored there and served from their public URLs. The API rejects uploads until Blob is connected, so production images do not disappear with Vercel's temporary filesystem.
 
-Orders currently accept cash on delivery only. The server checks current product prices and delivery fees when it saves an order; browser-supplied totals are ignored. The initial delivery options are Standard (free, 3–5 days) and Express (₹29, 1–2 days), and the owner can change these in the dashboard. The order is saved to the customer's history and owner dashboard; no card or UPI details are collected or processed.
+The catalogue uses Veg Pickles, Non-Veg Pickles, and Snacks. Add products with cover images from the owner dashboard. Original sample products are hidden during migration and can be managed from the dashboard. Existing uploaded products and order records are retained.
+
+Orders accept cash on delivery with free delivery. Customers choose an address from the cart and place the order there. The server checks current product prices when saving the order. The order appears in the customer's history and owner dashboard.
 
 ## Receiving and managing orders
 
-Every order is stored in PostgreSQL in production (or local SQLite during development) with its customer, product snapshot, total, payment choice, delivery details, and status. Customers can only read their own order history. The owner dashboard at `/admin.html` can read all orders, update status, print a bill with the customer's name/contact/address/items, edit current prices and trending products, and adjust delivery settings. Customer order history polls for status changes every 20 seconds while open.
+Every order is stored in PostgreSQL in production (or local SQLite during development) with its customer, product snapshot, total, payment choice, delivery details, and status. Customers can only read their own order history. The owner dashboard at `/admin.html` can read all orders, update status, print a bill with the customer's name/contact/address/items, and edit products and trending selections. Customer order history polls for status changes every 20 seconds while open.
 
 Owner access requires both a signed-in account whose email matches `BUYFARM_ADMIN_EMAIL` and a private `BUYFARM_ADMIN_KEY` of at least 32 random bytes. The key is entered in the dashboard and stays in the current browser tab's session storage. This second check is needed because BuyFarm account registration does not verify email ownership. Generate a key with `node -p "require('node:crypto').randomBytes(32).toString('base64url')"`. Keep it out of source control and never put it in frontend code.
 

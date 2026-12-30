@@ -1,37 +1,15 @@
 (() => {
   "use strict";
 
-  let products = [
-    {id:1,name:"Cocoa",category:"Grains",price:190,unit:"100 g",color:"#6c3d29",image:"https://images.unsplash.com/photo-1575377744071-61a7f1a9c4a3?auto=format&fit=crop&w=600&q=85"},
-    {id:2,name:"Brown Rice",category:"Grains",price:130,unit:"1 kg",color:"#9f8357",image:"https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=600&q=85"},
-    {id:3,name:"Red Apples",category:"Fruits",price:90,unit:"1 kg",color:"#c84d43",image:"https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?auto=format&fit=crop&w=600&q=85"},
-    {id:4,name:"Basmati Rice",category:"Grains",price:70,unit:"1 kg",color:"#b99b66",image:"https://images.unsplash.com/photo-1536304993881-ff6e9eefa2a6?auto=format&fit=crop&w=600&q=85"},
-    {id:5,name:"Corn",category:"Vegetables",price:50,unit:"1 kg",color:"#dcb84b",image:"https://images.unsplash.com/photo-1551754655-cd27e38d2076?auto=format&fit=crop&w=600&q=85"},
-    {id:6,name:"Oats",category:"Grains",price:170,unit:"1 kg",color:"#a88d68",image:"https://images.unsplash.com/photo-1614961233913-a5113a4a34ed?auto=format&fit=crop&w=600&q=85"},
-    {id:7,name:"Soy Beans",category:"Grains",price:40,unit:"1 kg",color:"#dad0ad",image:"https://images.unsplash.com/photo-1587049633312-d628ae50a8ae?auto=format&fit=crop&w=600&q=85"},
-    {id:8,name:"Quinoa",category:"Grains",price:170,unit:"1 kg",color:"#c7b78f",image:"https://images.unsplash.com/photo-1599599810769-bcde5a160d32?auto=format&fit=crop&w=600&q=85"},
-    {id:9,name:"Oranges",category:"Fruits",price:85,unit:"1 kg",color:"#e48b38",image:"https://images.unsplash.com/photo-1547514701-42782101795e?auto=format&fit=crop&w=600&q=85"},
-    {id:10,name:"Bananas",category:"Fruits",price:127,unit:"1 kg",color:"#dcb84b",image:"https://images.unsplash.com/photo-1603833665858-e61d17a86224?auto=format&fit=crop&w=600&q=85"},
-    {id:11,name:"Strawberries",category:"Fruits",price:19,unit:"100 g",color:"#c94b45",image:"https://images.unsplash.com/photo-1464965911861-746a04b4bca6?auto=format&fit=crop&w=600&q=85"},
-    {id:12,name:"Blueberries",category:"Fruits",price:490,unit:"150 g",color:"#4d5f96",image:"https://images.unsplash.com/photo-1498557850523-fd3d118b962e?auto=format&fit=crop&w=600&q=85"},
-    {id:13,name:"Tomatoes",category:"Vegetables",price:45,unit:"1 kg",color:"#d85b43",image:"https://images.unsplash.com/photo-1546470427-e5ac89d40ba8?auto=format&fit=crop&w=600&q=85"},
-    {id:14,name:"Potatoes",category:"Vegetables",price:127,unit:"1 kg",color:"#c79a63",image:"https://images.unsplash.com/photo-1518977676601-b53f82aba655?auto=format&fit=crop&w=600&q=85"},
-    {id:15,name:"Carrots",category:"Vegetables",price:78,unit:"1 kg",color:"#e58a3b",image:"https://images.unsplash.com/photo-1447175008436-054170c2e979?auto=format&fit=crop&w=600&q=85"},
-    {id:16,name:"Onions",category:"Vegetables",price:55,unit:"1 kg",color:"#b87362",image:"https://images.unsplash.com/photo-1618512496248-a07fe83aa8cb?auto=format&fit=crop&w=600&q=85"},
-    {id:17,name:"Cabbage",category:"Vegetables",price:12,unit:"1 kg",color:"#91b86a",image:"https://images.unsplash.com/photo-1594282486552-05b4d80fbb9f?auto=format&fit=crop&w=600&q=85"},
-    {id:18,name:"Broccoli",category:"Vegetables",price:55,unit:"1 kg",color:"#4f8054",image:"https://images.unsplash.com/photo-1459411621453-7b03977f4bfc?auto=format&fit=crop&w=600&q=85"},
-    {id:19,name:"Spinach",category:"Vegetables",price:24,unit:"1 kg",color:"#4a7d4e",image:"https://images.unsplash.com/photo-1576045057995-568f588f82fb?auto=format&fit=crop&w=600&q=85"},
-    {id:20,name:"Cucumbers",category:"Vegetables",price:32,unit:"1 kg",color:"#78a66c",image:"https://images.unsplash.com/photo-1604977042946-1eecc30f269e?auto=format&fit=crop&w=600&q=85"}
-  ];
-  const starterProducts=products;
+  let products=[];
 
   const keys={cart:"buyfarm_cart",delivery:"buyfarm_delivery"},ownerKeyStorageKey="buyfarm_owner_key";
-  const returnPages=new Set(["index.html","products.html","productsfruits.html","productsgrains.html","productsvegetables.html","cart.html","orders.html","account.html","wishlist.html","admin.html"]);
+  const returnPages=new Set(["index.html","products.html","productsnonvegpickles.html","productssnacks.html","productsvegpickles.html","productsfruits.html","productsgrains.html","productsvegetables.html","cart.html","orders.html","account.html","wishlist.html","admin.html"]);
   const safeReturnPage=(fallback="account.html")=>{const page=sessionStorage.getItem("buyfarm_return");sessionStorage.removeItem("buyfarm_return");return returnPages.has(page)?page:fallback;};
   const authenticatedReturnPage=()=>{const requested=safeReturnPage();return signedInUser?.is_admin?"admin.html":requested;};
   const read=(key,fallback)=>{try{const value=localStorage.getItem(key);return value?JSON.parse(value):fallback;}catch{return fallback;}};
   const write=(key,value)=>localStorage.setItem(key,JSON.stringify(value));
-  const cart=()=>{const saved=read(keys.cart,[]);if(!Array.isArray(saved))return [];return saved.map(item=>{const product=products.find(entry=>entry.id===Number(item.id)),quantity=Number(item.quantity);return product&&Number.isInteger(quantity)&&quantity>0?{...product,quantity:Math.min(quantity,50)}:null;}).filter(Boolean);};
+  const cart=()=>{const saved=read(keys.cart,[]);if(!Array.isArray(saved))return [];return saved.map(item=>{const product=products.find(entry=>entry.id===Number(item.id)&&entry.active!==false),quantity=Number(item.quantity);return product&&Number.isInteger(quantity)&&quantity>0?{...product,quantity:Math.min(quantity,50)}:null;}).filter(Boolean);};
   const saveCart=value=>write(keys.cart,value);
   const money=value=>`₹${Number(value).toLocaleString("en-IN")}`;
   const escapeHtml=value=>String(value??"").replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[char]));
@@ -44,7 +22,7 @@
     if(!response.ok){const error=new Error(result.error||"Something went wrong. Please try again.");error.status=response.status;throw error;}
     return result;
   };
-  const storefrontPages=new Set(["index.html","products.html","productsfruits.html","productsgrains.html","productsvegetables.html","buyonline.html","cart.html","payment.html","wishlist.html"]);
+  const storefrontPages=new Set(["index.html","products.html","productsnonvegpickles.html","productssnacks.html","productsvegpickles.html","productsfruits.html","productsgrains.html","productsvegetables.html","buyonline.html","cart.html","payment.html","wishlist.html"]);
   const currentPageName=location.pathname.split("/").pop()||"index.html";
   const shouldShowStoreStatus=storefrontPages.has(currentPageName);
   function displayStorePaused(isPaused){
@@ -91,8 +69,8 @@
   });
 
   const productFallback=(product)=>{
-    const emoji={Fruits:"🍎",Vegetables:"🥬",Grains:"🌾"}[product.category]||"🌱";
-    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="380"><rect width="600" height="380" fill="${product.category==="Fruits"?"#fff4df":product.category==="Vegetables"?"#edf6ef":"#f4efd9"}"/><circle cx="300" cy="155" r="88" fill="${product.color}" opacity=".95"/><text x="300" y="175" text-anchor="middle" font-size="82">${emoji}</text><text x="300" y="300" text-anchor="middle" font-family="Arial" font-size="34" fill="#173f27">${product.name}</text></svg>`;
+    const emoji={"Non-Veg Pickles":"🍗","Veg Pickles":"🥒",Snacks:"🍿"}[product.category]||"🌱";
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="380"><rect width="600" height="380" fill="${product.category==="Non-Veg Pickles"?"#fff4df":product.category==="Veg Pickles"?"#edf6ef":"#f4efd9"}"/><circle cx="300" cy="155" r="88" fill="${product.color}" opacity=".95"/><text x="300" y="175" text-anchor="middle" font-size="82">${emoji}</text><text x="300" y="300" text-anchor="middle" font-family="Arial" font-size="34" fill="#173f27">${escapeHtml(product.name)}</text></svg>`;
     return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
   };
 
@@ -174,7 +152,7 @@
       <article class="product-card" data-category="${escapeHtml(product.category)}">
         <div class="product-visual"><img class="product-image" src="${escapeHtml(product.image||productFallback(product))}" data-fallback="${escapeHtml(productFallback(product))}" alt="${escapeHtml(product.name)}" loading="lazy">${product.featured?'<span class="product-trending">Trending</span>':""}<button type="button" class="wishlist-button" data-wishlist="${Number(product.id)}" aria-label="${wishlistIds.has(product.id)?`Remove ${escapeHtml(product.name)} from your wishlist`:`Save ${escapeHtml(product.name)} to your wishlist`}" aria-pressed="${wishlistIds.has(product.id)}">${wishlistIds.has(product.id)?"♥":"♡"}</button></div>
         <div class="product-info">
-          <span class="product-category">${escapeHtml(product.category)} · ${escapeHtml(product.unit)}</span>
+          <span class="product-category">${({"Veg Pickles":"🥒","Non-Veg Pickles":"🍗",Snacks:"🍿"})[product.category]||""} ${escapeHtml(product.category)} · ${escapeHtml(product.unit)}</span>
           <h3>${escapeHtml(product.name)}</h3>
           <div class="product-row"><strong class="price">${money(product.price)}</strong>
             <button type="button" class="add-button" data-add="${Number(product.id)}" aria-label="Add ${escapeHtml(product.name)} to cart">+</button>
@@ -193,16 +171,17 @@
     const category=document.getElementById("categoryProducts");
     if(category)renderProducts("categoryProducts",available.filter(product=>product.category===category.dataset.category));
     const wishlist=document.getElementById("wishlistProducts");
-    if(wishlist&&signedInUser)renderProducts("wishlistProducts",available.filter(product=>wishlistIds.has(product.id)));
+    if(wishlist&&signedInUser){const saved=available.filter(product=>wishlistIds.has(product.id));renderProducts("wishlistProducts",saved);wishlist.hidden=!saved.length;const empty=document.getElementById("wishlistEmpty");if(empty)empty.hidden=!!saved.length;}
+    for(const grid of document.querySelectorAll("#featuredProducts,#shopProducts,#categoryProducts,#orderRecommendations")){
+      if(!grid.children.length){const empty=document.createElement("p");empty.className="empty-state";empty.textContent="No products are available here yet. Please check back soon.";grid.append(empty);}
+    }
     renderCart();
-    renderCheckoutSummary();
-    renderDeliveryTotal();
   };
   renderProducts("featuredProducts",products.slice(0,4));
   renderProducts("shopProducts",products);
   renderProducts("orderRecommendations",products.slice(0,4));
   api("/api/products").then(({products:serverProducts=[]})=>{
-    products=serverProducts.map(saved=>{const fallback=starterProducts.find(product=>product.id===Number(saved.id))||{};return {...fallback,...saved,id:Number(saved.id),price:Number(saved.price),image:saved.image||fallback.image||"",rating:Number(saved.rating)||0,reviewCount:Number(saved.reviewCount)||0};});
+    products=serverProducts.map(saved=>{return {...saved,id:Number(saved.id),price:Number(saved.price),image:saved.image||"",rating:Number(saved.rating)||0,reviewCount:Number(saved.reviewCount)||0};});
     refreshProductListings();
   }).catch(()=>{});
 
@@ -283,34 +262,14 @@
     if(total)total.textContent=money(subtotal);
     const fullCount=document.getElementById("cartPageCount");
     if(fullCount)fullCount.textContent=`${items.reduce((sum,item)=>sum+item.quantity,0)} item${items.reduce((sum,item)=>sum+item.quantity,0)===1?"":"s"}`;
-    const fullSubtotal=document.getElementById("cartPageSubtotal"),fullTotal=document.getElementById("cartPageTotal"),proceed=document.getElementById("cartProceedButton"),drawerCheckout=document.getElementById("checkoutButton");
+    const fullSubtotal=document.getElementById("cartPageSubtotal"),fullTotal=document.getElementById("cartPageTotal"),drawerCheckout=document.getElementById("checkoutButton");
     if(fullSubtotal)fullSubtotal.textContent=money(subtotal);
     if(fullTotal)fullTotal.textContent=money(subtotal);
-    if(proceed)proceed.disabled=!items.length;
     if(drawerCheckout)drawerCheckout.disabled=!items.length;
     window.dispatchEvent(new Event("buyfarm:cart-changed"));
   };
   renderCart();
 
-  let deliveryOptions=[];
-  function renderCheckoutSummary(){
-    const target=document.getElementById("checkoutLineItems");
-    if(!target)return;
-    const items=cart(),delivery=read(keys.delivery,{}),speed=(document.querySelector('[name="speed"]:checked')?.value||delivery.speed||"standard").toLowerCase();
-    const option=deliveryOptions.find(item=>item.id===String(speed).toLowerCase());
-    const fee=option?Number(option.fee):Number(delivery.deliveryFee||0);
-    target.innerHTML=(items.length?items.map(item=>`<div class="checkout-line"><span>${escapeHtml(item.name)} <small>× ${Number(item.quantity)||0}</small></span><strong>${money(item.price*item.quantity)}</strong></div>`).join(""):'<div class="empty-cart">Your basket is empty. <a href="products.html">Shop fresh produce</a>.</div>')+`<div class="checkout-line delivery-fee-line"><span>${speed==="express"?"Express":"Standard"} delivery <small>${escapeHtml(option?.eta||delivery.eta||"Estimate confirmed after checkout")}</small></span><strong>${fee?money(fee):"Free"}</strong></div>`;
-    const total=document.getElementById("checkoutGrandTotal");
-    if(total)total.textContent=money(items.reduce((sum,item)=>sum+item.price*item.quantity,0)+fee);
-  }
-  function renderDeliveryTotal(){
-    const total=document.getElementById("deliveryOrderTotal"),speed=document.querySelector('[name="speed"]:checked')?.value||"standard",option=deliveryOptions.find(item=>item.id===speed);
-    if(total)total.textContent=money(cart().reduce((sum,item)=>sum+item.price*item.quantity,0)+(option?.fee||0));
-  }
-  renderCheckoutSummary();
-
-  const checkoutLineItems=document.getElementById("checkoutLineItems");
-  if(checkoutLineItems)renderCheckoutSummary();
 
   const backdrop=document.getElementById("cartBackdrop");
   if(backdrop)backdrop.addEventListener("click",event=>{if(event.target===backdrop)backdrop.hidden=true;});
@@ -320,127 +279,34 @@
   if(checkout)checkout.addEventListener("click",()=>{
     if(!cart().length){toast("Add a product to your cart first");return;}
     document.getElementById("cartBackdrop").hidden=true;
-    window.location.href="cart.html?checkout=1";
+    window.location.href="cart.html";
   });
 
   const contactForm=document.getElementById("contactForm");
   if(contactForm)contactForm.addEventListener("submit",async event=>{event.preventDefault();const data=new FormData(contactForm),submit=contactForm.querySelector('[type="submit"]');if(submit)submit.disabled=true;try{const result=await api("/api/contact",{method:"POST",body:JSON.stringify({name:data.get("name"),email:data.get("email"),message:data.get("message")})});contactForm.reset();toast(`Message saved · reference ${result.reference}`);}catch(error){toast(error.message);}finally{if(submit)submit.disabled=false;}});
 
-  const deliveryForm=document.getElementById("deliveryForm");
-  if(deliveryForm){
-    const savedContainer=document.getElementById("savedAddresses");
-    const savedDelivery=read(keys.delivery,null);
-    if(savedDelivery){
-      deliveryForm.querySelector('[name="name"]').value=savedDelivery.name||"";
-      deliveryForm.querySelector('[name="phone"]').value=savedDelivery.phone||"";
-      deliveryForm.querySelector('[name="address"]').value=savedDelivery.address||"";
-      deliveryForm.querySelector('[name="pincode"]').value=savedDelivery.pincode||"";
-      const selected=[...deliveryForm.querySelectorAll('[name="speed"]')].find(input=>input.value===String(savedDelivery.speed||"standard").toLowerCase());
-      if(selected)selected.checked=true;
-    }
-    const updateDeliveryTotal=()=>{
-      const selected=deliveryForm.querySelector('[name="speed"]:checked'),option=deliveryOptions.find(item=>item.id===selected?.value),total=document.getElementById("deliveryOrderTotal");
-      if(total)total.textContent=money(cart().reduce((sum,item)=>sum+item.price*item.quantity,0)+(option?.fee||0));
-      renderCheckoutSummary();
-    };
-    const continueButton=deliveryForm.querySelector('[type="submit"]');if(continueButton)continueButton.disabled=true;
-    api("/api/delivery-options").then(({options=[]})=>{
-      deliveryOptions=options;
-      for(const card of deliveryForm.querySelectorAll(".delivery-option")){
-        const option=options.find(item=>item.id===card.dataset.option),input=card.querySelector("input"),detail=card.querySelector("[data-option-detail]");
-        if(!option||!input)continue;
-        input.disabled=!option.enabled;
-        card.classList.toggle("is-disabled",!option.enabled);
-        if(detail)detail.textContent=`${option.fee?money(option.fee):"Free"} · ${option.eta}`;
-      }
-      for(const id of ["standard","express"]){
-        const option=options.find(item=>item.id===id),summary=document.querySelector(`[data-delivery-estimate="${id}"]`);
-        if(summary&&option)summary.textContent=`${option.label}: ${option.fee?money(option.fee):"Free"} · ${option.eta}${option.enabled?"":" · Unavailable"}`;
-      }
-      if(!options.some(item=>item.id===deliveryForm.querySelector('[name="speed"]:checked')?.value&&item.enabled)){
-        const first=options.find(item=>item.enabled);if(first)deliveryForm.querySelector(`[name="speed"][value="${first.id}"]`).checked=true;
-      }
-      deliveryForm.querySelectorAll(".delivery-option").forEach(card=>card.classList.toggle("is-selected",card.querySelector("input")?.checked));
-      const optionsStatus=document.getElementById("deliveryOptionsStatus"),continueButton=deliveryForm.querySelector('[type="submit"]');
-      if(optionsStatus)optionsStatus.textContent=options.some(item=>item.enabled)?"":"Delivery options are temporarily unavailable. Please reload and try again.";
-      if(continueButton)continueButton.disabled=!options.some(item=>item.enabled);
-      updateDeliveryTotal();
-    }).catch(error=>{const status=document.getElementById("deliveryOptionsStatus");if(status)status.textContent=error.message;const submit=deliveryForm.querySelector('[type="submit"]');if(submit)submit.disabled=true;});
-    deliveryForm.querySelectorAll('[name="speed"]').forEach(input=>input.addEventListener("change",()=>{
-      deliveryForm.querySelectorAll(".delivery-option").forEach(card=>card.classList.toggle("is-selected",card.querySelector("input")?.checked));
-      updateDeliveryTotal();
-    }));
-    deliveryForm.querySelectorAll(".delivery-option").forEach(card=>card.classList.toggle("is-selected",card.querySelector("input")?.checked));
-    updateDeliveryTotal();
-    const paintAddresses=addresses=>{
-      if(!savedContainer)return;
-      savedContainer.replaceChildren();
-      if(!addresses.length){const empty=document.createElement("p");empty.className="muted";empty.textContent="Saved addresses will appear here after you sign in.";savedContainer.append(empty);return;}
-      addresses.forEach(address=>{const button=document.createElement("button");button.className="saved-address";button.type="button";button.textContent=`${address.label||"Saved"} · ${address.pincode}`;button.addEventListener("click",()=>{deliveryForm.querySelector('[name="name"]').value=address.name||"";deliveryForm.querySelector('[name="phone"]').value=address.phone||"";deliveryForm.querySelector('[name="address"]').value=address.address||"";deliveryForm.querySelector('[name="pincode"]').value=address.pincode||"";toast("Saved address loaded");});savedContainer.append(button);});
-    };
-    authReady.then(async()=>{if(!signedInUser)return;try{paintAddresses((await api("/api/addresses")).addresses);}catch(error){toast(error.message);}});
-    const locationButton=document.getElementById("locationButton");
-    if(locationButton&&navigator.geolocation){
-      locationButton.addEventListener("click",()=>{
-        const status=document.getElementById("locationStatus");
-        locationButton.disabled=true;
-        if(status)status.textContent="Getting your location…";
-        navigator.geolocation.getCurrentPosition(async position=>{
-          if(status)status.textContent="Looking up the street address…";
-          try{
-            const result=await api("/api/location/reverse",{method:"POST",body:JSON.stringify({lat:position.coords.latitude,lon:position.coords.longitude})});
-            const address=deliveryForm.querySelector('[name="address"]');
-            if(address)address.value=result.address;
-            if(result.pincode)deliveryForm.querySelector('[name="pincode"]').value=result.pincode;
-            if(status)status.textContent="Address added. Please check it before continuing.";
-            toast("Delivery address filled in");
-          }catch(error){if(status)status.textContent=error.message;}
-          finally{locationButton.disabled=false;}
-        },()=>{if(status)status.textContent="Location permission was not available. Enter your address manually.";locationButton.disabled=false;},{enableHighAccuracy:true,timeout:10000,maximumAge:120000});
-      });
-    }else if(locationButton){locationButton.disabled=true;const status=document.getElementById("locationStatus");if(status)status.textContent="Your browser does not support location. Enter the address manually.";}
-    deliveryForm.addEventListener("submit",async event=>{
-    event.preventDefault();
-    if(!cart().length){toast("Your cart is empty. Add products before checkout.");window.location.href="products.html";return;}
-    await authReady;
-    if(!signedInUser){
-      toast("Sign in required before payment");
-      sessionStorage.setItem("buyfarm_return","cart.html");
-      setTimeout(()=>{      window.location.href="login.html";},350);
-      return;
-    }
-    const data=new FormData(deliveryForm);
-    const speed=String(data.get("speed")||"standard"),option=deliveryOptions.find(item=>item.id===speed);
-    if(!option||!option.enabled){toast("Choose an available delivery option.");return;}
-    const delivery={name:String(data.get("name")||"").trim(),phone:String(data.get("phone")||"").trim(),address:String(data.get("address")||"").trim(),pincode:String(data.get("pincode")||"").trim(),speed,deliveryFee:option.fee,eta:option.eta};
-    if(!delivery.name||!/^\d{10}$/.test(delivery.phone)||delivery.address.length<5||!/^\d{6}$/.test(delivery.pincode)){toast("Complete valid delivery details");return;}
-    const saveAddress=deliveryForm.querySelector('[name="saveAddress"]')?.checked;
-    if(saveAddress){try{await api("/api/addresses",{method:"POST",body:JSON.stringify({name:delivery.name,phone:delivery.phone,address:delivery.address,pincode:delivery.pincode,label:"Delivery"})});}catch(error){toast(error.message);return;}}
-    write(keys.delivery,delivery);window.location.href="cart.html?checkout=1";
-    });
-  }
-
   const cartPage=document.getElementById("cartPage");
   if(cartPage){
-    const dialog=document.getElementById("cartAddressDialog"),savedStage=document.getElementById("savedAddressStage"),newStage=document.getElementById("newAddressStage"),choices=document.getElementById("cartAddressChoices"),newAddressForm=document.getElementById("cartNewAddressForm"),checkoutDetails=document.getElementById("cartCheckoutDetails"),proceedButton=document.getElementById("cartProceedButton");
+    const dialog=document.getElementById("cartAddressDialog"),savedStage=document.getElementById("savedAddressStage"),newStage=document.getElementById("newAddressStage"),choices=document.getElementById("cartAddressChoices"),newAddressForm=document.getElementById("cartNewAddressForm"),checkoutDetails=document.getElementById("cartCheckoutDetails");
     const placeOrderButton=document.getElementById("cartPlaceOrder");
-    let savedAddresses=[],selectedDelivery=null,cartDeliveryOptions=[];
+    let savedAddresses=[],selectedDelivery=null;
     const updateFullCartSummary=()=>{
-      const subtotal=cart().reduce((sum,item)=>sum+item.price*item.quantity,0),speed=document.querySelector('[name="cartSpeed"]:checked')?.value||"standard",option=cartDeliveryOptions.find(item=>item.id===speed),deliveryFee=selectedDelivery&&option?Number(option.fee)||0:0;
+      const subtotal=cart().reduce((sum,item)=>sum+item.price*item.quantity,0),deliveryFee=0;
+      if(placeOrderButton)placeOrderButton.disabled=!cart().length;
       const subtotalNode=document.getElementById("cartPageSubtotal"),feeNode=document.getElementById("cartPageDeliveryFee"),totalNode=document.getElementById("cartPageTotal");
       if(subtotalNode)subtotalNode.textContent=money(subtotal);
-      if(feeNode)feeNode.textContent=selectedDelivery?(deliveryFee?money(deliveryFee):"Free"):"Choose address";
+      if(feeNode)feeNode.textContent="Free";
       if(totalNode)totalNode.textContent=money(subtotal+deliveryFee);
     };
     window.addEventListener("buyfarm:cart-changed",updateFullCartSummary);
     const chooseDeliveryAddress=address=>{
-      const prior=read(keys.delivery,null),candidate=String(prior?.speed||"standard").toLowerCase(),speed=["standard","express"].includes(candidate)?candidate:"standard";
-      selectedDelivery={name:String(address.name||signedInUser?.full_name||"").trim(),phone:String(address.phone||"").replace(/\D/g,""),address:String(address.address||"").trim(),pincode:String(address.pincode||"").trim(),speed};
+
+      selectedDelivery={name:String(address.name||signedInUser?.full_name||"").trim(),phone:String(address.phone||"").replace(/\D/g,""),address:String(address.address||"").trim(),pincode:String(address.pincode||"").trim()};
       document.getElementById("chosenAddressName").textContent=selectedDelivery.name;
       document.getElementById("chosenAddressText").textContent=`${selectedDelivery.address}, ${selectedDelivery.pincode}`;
       document.getElementById("chosenAddressPhone").textContent=selectedDelivery.phone;
-      checkoutDetails.hidden=false;proceedButton.hidden=true;
-      const speedInput=document.querySelector(`[name="cartSpeed"][value="${speed}"]`);if(speedInput&&!speedInput.disabled)speedInput.checked=true;
+      checkoutDetails.hidden=false;document.getElementById("changeAddressButton").textContent="Change";
+
       dialog.close();updateFullCartSummary();
     };
     const showNewAddressForm=()=>{
@@ -464,7 +330,7 @@
       try{savedAddresses=(await api("/api/addresses")).addresses||[];paintAddressChoices();savedStage.hidden=false;newStage.hidden=true;dialog.showModal();}
       catch(error){toast(error.message);}
     };
-    proceedButton?.addEventListener("click",openAddressChooser);
+
     document.getElementById("changeAddressButton")?.addEventListener("click",openAddressChooser);
     document.getElementById("addAddressButton")?.addEventListener("click",showNewAddressForm);
     document.getElementById("backToSavedAddresses")?.addEventListener("click",()=>{newStage.hidden=true;savedStage.hidden=false;});
@@ -495,25 +361,17 @@
         finally{locationButton.disabled=false;}
       },()=>{if(status)status.textContent="Location permission was not available. Enter your address manually.";locationButton.disabled=false;},{enableHighAccuracy:true,timeout:10000,maximumAge:120000});
     });
-    api("/api/delivery-options").then(({options=[]})=>{
-      cartDeliveryOptions=options;
-      for(const option of options){const input=document.querySelector(`[name="cartSpeed"][value="${option.id}"]`),detail=document.querySelector(`[data-cart-option-detail="${option.id}"]`),card=document.querySelector(`[data-cart-option="${option.id}"]`);if(input){input.disabled=!option.enabled;if(detail)detail.textContent=`${option.fee?money(option.fee):"Free"} · ${option.eta}`;if(card)card.classList.toggle("is-disabled",!option.enabled);}}
-      const selected=document.querySelector('[name="cartSpeed"]:checked');if(!selected||selected.disabled){const available=options.find(option=>option.enabled);if(available){const next=document.querySelector(`[name="cartSpeed"][value="${available.id}"]`);if(next)next.checked=true;}}
-      document.querySelectorAll('[name="cartSpeed"]').forEach(input=>input.addEventListener("change",updateFullCartSummary));updateFullCartSummary();
-    }).catch(error=>{toast(error.message);if(placeOrderButton)placeOrderButton.disabled=true;});
+
     placeOrderButton?.addEventListener("click",async()=>{
       if(!selectedDelivery){await openAddressChooser();return;}
       await authReady;if(!signedInUser){sessionStorage.setItem("buyfarm_return","cart.html");location.href="login.html";return;}
       if(!cart().length){toast("Your cart is empty. Add products before placing an order.");return;}
-      const speed=document.querySelector('[name="cartSpeed"]:checked')?.value||"standard",option=cartDeliveryOptions.find(item=>item.id===speed);
-      if(!option||!option.enabled){toast("Choose an available delivery option.");return;}
-      const delivery={...selectedDelivery,speed,deliveryFee:Number(option.fee)||0,eta:option.eta};
+      const delivery={...selectedDelivery};
       placeOrderButton.disabled=true;placeOrderButton.textContent="Placing your order…";
       try{const result=await api("/api/orders",{method:"POST",body:JSON.stringify({payment:"Cash on Delivery",delivery,items:cart().map(({id,quantity})=>({id,quantity}))})});saveCart([]);write(keys.delivery,null);location.href=`payend.html?order=${encodeURIComponent(result.order.id)}`;}
       catch(error){toast(error.message);placeOrderButton.disabled=false;placeOrderButton.innerHTML="Place my order <span>→</span>";}
     });
     updateFullCartSummary();
-    if(new URLSearchParams(location.search).get("checkout")==="1")authReady.then(()=>openAddressChooser());
   }
 
   const loginForm=document.getElementById("loginForm");
@@ -541,28 +399,6 @@
   }
   document.querySelectorAll("[data-toggle-password]").forEach(button=>button.addEventListener("click",()=>{const input=button.closest(".password-field")?.querySelector("input");if(!input)return;const reveal=input.type==="password";input.type=reveal?"text":"password";button.textContent=reveal?"Hide":"Show";button.setAttribute("aria-label",`${reveal?"Hide":"Show"} password`);}));
 
-  const paymentForm=document.getElementById("paymentForm");
-  if(paymentForm)paymentForm.addEventListener("submit",async event=>{
-    event.preventDefault();
-    if(!cart().length){toast("Your cart is empty. Add products before placing an order.");return;}
-    if(!read(keys.delivery,null)){toast("Choose your delivery address first.");window.location.href="cart.html?checkout=1";return;}
-    await authReady;
-    if(!signedInUser){sessionStorage.setItem("buyfarm_return","cart.html");location.href="login.html";return;}
-    const data=new FormData(paymentForm);
-    const method=String(data.get("payment")||"");
-    if(!method){toast("Select a payment method");return;}
-    const submit=paymentForm.querySelector('[type="submit"]');if(submit)submit.disabled=true;
-    try{const result=await api("/api/orders",{method:"POST",body:JSON.stringify({payment:method,delivery:read(keys.delivery,null),items:cart().map(({id,quantity})=>({id,quantity}))})});saveCart([]);write(keys.delivery,null);location.href=`payend.html?order=${encodeURIComponent(result.order.id)}`;}catch(error){toast(error.message);if(submit)submit.disabled=false;}
-  });
-  if(location.pathname.endsWith("payment.html")){
-    api("/api/delivery-options").then(({options=[]})=>{
-      deliveryOptions=options;
-      const delivery=read(keys.delivery,{}),option=options.find(item=>item.id===String(delivery.speed||"standard").toLowerCase());
-      if(option){delivery.deliveryFee=option.fee;delivery.eta=option.eta;write(keys.delivery,delivery);}
-      renderCheckoutSummary();
-    }).catch(error=>toast(error.message));
-  }
-
   const ordersTarget=document.getElementById("ordersList");
   if(ordersTarget){
     const steps=["Placed","Confirmed","Preparing","Out for delivery","Delivered"];
@@ -588,7 +424,7 @@
         card.append(progress);
         const orderContents=document.createElement("div");orderContents.className="customer-order-details";
         const basket=document.createElement("ul");basket.className="customer-order-items";items.forEach(item=>basket.append(textNode("li","customer-order-item",`${item.name} × ${item.quantity} · ${money((Number(item.price)||0)*(Number(item.quantity)||0))}`)));
-        const delivery=order.delivery||{};const deliveryText=textNode("p","customer-order-delivery",`${delivery.speed||"Delivery"}${delivery.eta?` · ${delivery.eta}`:""}${delivery.address?` · ${delivery.address}, ${delivery.pincode||""}`:""}`);
+        const delivery=order.delivery||{};const deliveryText=textNode("p","customer-order-delivery",`Delivery${delivery.address?` · ${delivery.address}, ${delivery.pincode||""}`:""}`);
         orderContents.append(basket,deliveryText);card.append(orderContents);ordersTarget.append(card);
         if(order.status==="Delivered"){
           const prior=reviews.find(review=>String(review.order_id)===String(order.id));

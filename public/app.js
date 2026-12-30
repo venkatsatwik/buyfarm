@@ -44,6 +44,22 @@
     if(!response.ok){const error=new Error(result.error||"Something went wrong. Please try again.");error.status=response.status;throw error;}
     return result;
   };
+  const storefrontPages=new Set(["index.html","products.html","productsfruits.html","productsgrains.html","productsvegetables.html","buyonline.html","cart.html","payment.html","wishlist.html"]);
+  const currentPageName=location.pathname.split("/").pop()||"index.html";
+  const shouldShowStoreStatus=storefrontPages.has(currentPageName);
+  function displayStorePaused(isPaused){
+    let overlay=document.getElementById("storePausedOverlay");
+    if(!isPaused){overlay?.remove();return;}
+    if(overlay)return;
+    overlay=document.createElement("section");overlay.id="storePausedOverlay";overlay.className="store-paused-overlay";overlay.setAttribute("role","alertdialog");overlay.setAttribute("aria-modal","true");overlay.setAttribute("aria-labelledby","storePausedTitle");overlay.setAttribute("aria-describedby","storePausedMessage");overlay.tabIndex=-1;
+    overlay.innerHTML='<div class="store-paused-card"><span class="store-paused-mark" aria-hidden="true">🌿</span><span class="store-paused-eyebrow">A QUICK FARM BREAK</span><h1 id="storePausedTitle">We’re pausing orders for now</h1><p id="storePausedMessage">BuyFarm is temporarily not taking new orders. Please check back soon.</p><span class="store-paused-footnote">Your saved account and order history are still available.</span></div>';
+    document.body.append(overlay);overlay.focus({preventScroll:true});
+  }
+  async function refreshStoreAvailability(){
+    try{const status=await api("/api/store-status");displayStorePaused(status.acceptingOrders===false);}
+    catch{}
+  }
+  if(shouldShowStoreStatus){refreshStoreAvailability();setInterval(refreshStoreAvailability,15000);}
   let signedInUser=null;
   let wishlistIds=new Set();
   let accountServiceError="";

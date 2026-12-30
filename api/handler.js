@@ -130,6 +130,7 @@ const ensureSchema = () => schemaReady ||= (storageMode === "sqlite" ? (()=>{
   await pool.query("INSERT INTO order_reviews(order_id,user_id,comment,created_at) SELECT order_id,user_id,COALESCE(string_agg(DISTINCT NULLIF(comment,''),' · '),''),MIN(created_at) FROM product_reviews WHERE order_id IS NOT NULL GROUP BY order_id,user_id ON CONFLICT(order_id) DO NOTHING");
   await pool.query("INSERT INTO order_review_ratings(order_id,user_id,product_id,product_name,rating,created_at) SELECT r.order_id,r.user_id,r.product_id,COALESCE(p.name,''),r.rating,MIN(r.created_at) FROM product_reviews r LEFT JOIN products p ON p.id=r.product_id WHERE r.order_id IS NOT NULL GROUP BY r.order_id,r.user_id,r.product_id,p.name,r.rating ON CONFLICT(order_id,product_id) DO NOTHING");
 })).then(async()=>{
+  await pool.query("INSERT INTO app_settings(key,value) VALUES('store-accepting-orders','1') ON CONFLICT(key) DO NOTHING");
   const seeded=await pool.query("SELECT value FROM app_settings WHERE key='default-catalog-seeded'");
   if(!seeded.rows.length){
     for(const [id,product] of catalog)await pool.query("INSERT INTO products(id,name,category,unit,color,price,featured,active) VALUES($1,$2,$3,$4,$5,$6,$7,1) ON CONFLICT(id) DO UPDATE SET name=CASE WHEN products.name='' THEN excluded.name ELSE products.name END,category=CASE WHEN products.category='Other' THEN excluded.category ELSE products.category END,unit=CASE WHEN products.unit='each' THEN excluded.unit ELSE products.unit END,color=CASE WHEN products.color='#78a66c' THEN excluded.color ELSE products.color END",[id,product.name,product.category,product.unit,product.color,product.price,[3,9,13,15].includes(id)?1:0]);
@@ -458,6 +459,10 @@ async function route(req, res) {
       const result=await pool.query("SELECT p.id,p.name,p.category,p.unit,p.color,p.image,p.price,p.featured,p.active,COALESCE(r.rating,0) AS rating,COALESCE(r.review_count,0) AS review_count FROM products p LEFT JOIN (SELECT product_id,AVG(rating) AS rating,COUNT(*) AS review_count FROM (SELECT product_id,rating FROM product_reviews WHERE order_id IS NULL UNION ALL SELECT product_id,rating FROM order_review_ratings) all_ratings GROUP BY product_id) r ON r.product_id=p.id ORDER BY p.id");
       return send(res,200,{products:result.rows.map(productRecord)});
     }
+    if(path==="/api/store-status"&&method==="GET"){
+      const result=await pool.query("SELECT value FROM app_settings WHERE key='store-accepting-orders'");
+      return send(res,200,{acceptingOrders:result.rows[0]?.value!=="0"});
+    }
     if(path==="/api/delivery-options"&&method==="GET"){
       const result=await pool.query("SELECT id,fee,eta,enabled FROM delivery_options ORDER BY CASE id WHEN 'standard' THEN 0 ELSE 1 END");
       return send(res,200,{options:result.rows.map(row=>({id:row.id,label:row.id==="standard"?"Standard":"Express",fee:Number(row.fee),eta:row.eta,enabled:Boolean(Number(row.enabled))}))});
@@ -721,7 +726,26 @@ async function route(req, res) {
       const reviews=reviewResult.rows.map(review=>({...review,ratings:ratingsByOrder.get(review.order_id)||[]}));
       return send(res, 200, { orders,reviews });
     }
+    if(path==="/api/admin/store-status"){
+      if(!adminEmailConfigured()||!adminKeyConfigured())return send(res,503,{error:"Owner access is not configured. Set BUYFARM_ADMIN_EMAIL and a 32-byte BUYFARM_ADMIN_KEY."});
+      if(!ownerEmailMatches(user)||!adminKeyMatches(req))return send(res,403,{error:"This account does not have owner access."});
+      if(method==="GET"){
+        const result=await pool.query("SELECT value FROM app_settings WHERE key='store-accepting-orders'");
+        return send(res,200,{acceptingOrders:result.rows[0]?.value!=="0"});
+      }
+      if(method==="PATCH"){
+        const input=await body(req);
+        if(typeof input.acceptingOrders!=="boolean")return send(res,400,{error:"Choose whether the store is accepting new orders."});
+        const value=input.acceptingOrders?"1":"0";
+        await pool.query("INSERT INTO app_settings(key,value) VALUES('store-accepting-orders',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",[value]);
+        return send(res,200,{acceptingOrders:input.acceptingOrders});
+      }
+      return send(res,405,{error:"That store setting does not support this request."});
+    }
+
     if (path === "/api/orders" && method === "POST") {
+      const storeStatus=await pool.query("SELECT value FROM app_settings WHERE key='store-accepting-orders'");
+      if(storeStatus.rows[0]?.value==="0")return send(res,423,{error:"BuyFarm is temporarily not accepting orders. Your cart is still saved. Please check back soon."});
       const input = await body(req);
       const payment = String(input.payment || "");
       const methods = new Set(["Cash on Delivery"]);

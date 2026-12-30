@@ -8,7 +8,7 @@
   const money=value=>`₹${Number(value||0).toLocaleString("en-IN")}`;
   const dateText=value=>new Date(value).toLocaleString("en-IN",{day:"numeric",month:"short",year:"numeric",hour:"numeric",minute:"2-digit"});
   const escapeHtml=value=>String(value??"").replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[char]));
-  let ownerKey=sessionStorage.getItem(keyName)||"",orders=[],statuses=[],products=[],deliveryOptions=[],reviews=[];
+  let ownerKey=sessionStorage.getItem(keyName)||"",orders=[],statuses=[],products=[],deliveryOptions=[],reviews=[],acceptingOrders=true,storeToggleSaving=false;
   let refreshTimer;
 
   function node(tag,className,text){const item=document.createElement(tag);if(className)item.className=className;if(text!==undefined)item.textContent=text;return item;}
@@ -24,21 +24,35 @@
     document.querySelectorAll("[data-owner-panel]").forEach(panel=>{panel.hidden=panel.dataset.ownerPanel!==name;});
   }
   function fillStatusOptions(){statusFilter.replaceChildren(new Option("All statuses","all"));statuses.forEach(status=>statusFilter.add(new Option(status,status)));}
+  function paintStoreControl(){
+    const card=document.getElementById("ownerStoreControl"),title=document.getElementById("ownerStoreTitle"),description=document.getElementById("ownerStoreDescription"),button=document.getElementById("ownerStoreToggle");
+    if(!card||!title||!description||!button)return;
+    card.classList.toggle("is-closed",!acceptingOrders);button.disabled=storeToggleSaving;
+    title.textContent=acceptingOrders?"Store is accepting orders":"Store is paused";
+    description.textContent=acceptingOrders?"Customers can browse and place new orders.":"Customers see a pause message and can’t place new orders.";
+    button.textContent=storeToggleSaving?"Saving…":(acceptingOrders?"Pause new orders":"Reopen store");
+  }
   async function unlock(key){
     ownerKey=key;errorTarget.textContent="Checking access…";
     try{
-      const [ordersData,productsData,deliveryData,reviewsData]=await Promise.all([adminRequest("/api/admin/orders"),adminRequest("/api/admin/products"),adminRequest("/api/admin/delivery-options"),adminRequest("/api/admin/reviews")]);
+      const [ordersData,productsData,deliveryData,reviewsData,storeData]=await Promise.all([adminRequest("/api/admin/orders"),adminRequest("/api/admin/products"),adminRequest("/api/admin/delivery-options"),adminRequest("/api/admin/reviews"),adminRequest("/api/admin/store-status")]);
       sessionStorage.setItem(keyName,ownerKey);orders=ordersData.orders||[];statuses=ordersData.statuses||[];products=productsData.products||[];deliveryOptions=deliveryData.options||[];reviews=reviewsData.reviews||[];
+      acceptingOrders=storeData.acceptingOrders!==false;
       gate.hidden=true;dashboard.hidden=false;fillStatusOptions();paintOrders();paintProducts();paintReviews();paintDeliveryOptions();setTab("orders");
+      paintStoreControl();
       const notice=document.querySelector("#ownerEmailNotice p"),channels=[];
       channels.push(ordersData.emailAlertsConfigured?"New orders and customer reviews also send an owner email.":"Order and review email alerts are off until Resend, a verified sender, and the owner email are configured.");
       channels.push(ordersData.smsAlertsConfigured?"SMS alerts are active.":"SMS alerts are off until Twilio credentials are added.");
       channels.push("All saved orders remain in this dashboard.");notice.textContent=channels.join(" ");
-      clearInterval(refreshTimer);refreshTimer=setInterval(()=>{if(document.visibilityState==="visible")loadOrders(false);},15000);
+      clearInterval(refreshTimer);refreshTimer=setInterval(()=>{if(document.visibilityState==="visible"){loadOrders(false);loadStoreStatus(false);}},15000);
     }catch(error){ownerKey="";sessionStorage.removeItem(keyName);showGate(error.status===401?"Sign in to the configured owner email first. Sending you to sign in…":error.message);if(error.status===401){sessionStorage.setItem("buyfarm_return","admin.html");location.replace("login.html");}else document.getElementById("ownerKey").focus();}
   }
   async function loadOrders(showMessage=true){
     try{const result=await adminRequest("/api/admin/orders");orders=result.orders||[];statuses=result.statuses||statuses;fillStatusOptions();paintOrders();}
+    catch(error){if(error.status===401||error.status===403){showGate(error.message);clearInterval(refreshTimer);}else if(showMessage)notify(error.message);}
+  }
+  async function loadStoreStatus(showMessage=true){
+    try{const result=await adminRequest("/api/admin/store-status");acceptingOrders=result.acceptingOrders!==false;paintStoreControl();}
     catch(error){if(error.status===401||error.status===403){showGate(error.message);clearInterval(refreshTimer);}else if(showMessage)notify(error.message);}
   }
   function printInvoice(order){
@@ -136,6 +150,12 @@
   document.getElementById("refreshOwnerProducts").addEventListener("click",()=>loadProducts());
   document.getElementById("refreshOwnerReviews").addEventListener("click",()=>loadReviews());
   document.getElementById("refreshDeliveryOptions").addEventListener("click",()=>loadDeliveryOptions());
+  document.getElementById("ownerStoreToggle").addEventListener("click",async event=>{
+    const next=!acceptingOrders;storeToggleSaving=true;paintStoreControl();
+    try{const result=await adminRequest("/api/admin/store-status",{method:"PATCH",body:JSON.stringify({acceptingOrders:next})});acceptingOrders=result.acceptingOrders!==false;notify(acceptingOrders?"Store reopened. Customers can place orders again.":"Store paused. New orders are blocked.");}
+    catch(error){notify(error.message);paintStoreControl();}
+    finally{storeToggleSaving=false;paintStoreControl();}
+  });
   document.querySelectorAll("[data-owner-tab]").forEach(button=>button.addEventListener("click",()=>{setTab(button.dataset.ownerTab);if(button.dataset.ownerTab==="reviews")loadReviews(false);}));
   statusFilter.addEventListener("change",paintOrders);searchInput.addEventListener("input",paintOrders);
   if(ownerKey)unlock(ownerKey);

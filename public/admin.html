@@ -30,6 +30,11 @@
         <article class="owner-metric"><span>Needs attention</span><strong id="ownerPendingCount">—</strong><small>Placed or confirmed</small></article>
         <article class="owner-metric"><span>Order value</span><strong id="ownerOrderValue">—</strong><small>Saved COD order totals</small></article>
       </div>
+      <section class="owner-store-control" id="ownerStoreControl" aria-live="polite" aria-labelledby="ownerStoreTitle">
+        <div class="owner-store-indicator" aria-hidden="true"><span></span></div>
+        <div class="owner-store-copy"><span class="eyebrow">Store availability</span><h2 id="ownerStoreTitle">Checking store status…</h2><p id="ownerStoreDescription">This setting controls whether customers can place new orders.</p></div>
+        <button class="owner-store-toggle" id="ownerStoreToggle" type="button" aria-describedby="ownerStoreDescription" disabled>Loading…</button>
+      </section>
       <div class="owner-alert" id="ownerEmailNotice" role="status"><span aria-hidden="true">✉</span><p></p></div>
       <nav class="owner-tabs" aria-label="Owner dashboard sections" role="tablist">
         <button class="is-active" type="button" role="tab" aria-selected="true" data-owner-tab="orders">Orders <span id="ownerTabOrderCount">0</span></button>

@@ -67,6 +67,17 @@ async function request(method, url, input = {}, cookie = "", extraHeaders = {}) 
   assert.equal(routedAccount.status,200);
   assert.equal(routedAccount.data.user.email,"asha@example.com");
   const ownerHeaders={"x-buyfarm-admin-key":process.env.BUYFARM_ADMIN_KEY};
+  assert.equal((await request("GET","/api/store-status")).data.acceptingOrders,true,"a new store starts open");
+  assert.equal((await request("GET","/api/admin/store-status",{},cookie,ownerHeaders)).data.acceptingOrders,true,"the owner dashboard reads the saved store state");
+  const pausedStore=await request("PATCH","/api/admin/store-status",{acceptingOrders:false},cookie,ownerHeaders);
+  assert.equal(pausedStore.status,200);
+  assert.equal((await request("GET","/api/store-status")).data.acceptingOrders,false,"customers can see when the store is paused");
+  const blockedOrder=await request("POST","/api/orders",{payment:"Cash on Delivery",delivery:{name:"Asha Farmer",phone:"9876543210",address:"12 Farm Road, Pune",pincode:"411001",speed:"standard"},items:[{id:3,quantity:1}]},cookie);
+  assert.equal(blockedOrder.status,423,"the server blocks new orders while the store is paused");
+  assert.match(blockedOrder.data.error,/not accepting orders/i);
+  const reopenedStore=await request("PATCH","/api/admin/store-status",{acceptingOrders:true},cookie,ownerHeaders);
+  assert.equal(reopenedStore.status,200);
+  assert.equal((await request("GET","/api/store-status")).data.acceptingOrders,true,"the owner can reopen the store");
   const ownerProducts=await request("GET","/api/admin/products",{},cookie,ownerHeaders);
   assert.equal(ownerProducts.status,200);
   assert.equal(ownerProducts.data.products.length,20);
